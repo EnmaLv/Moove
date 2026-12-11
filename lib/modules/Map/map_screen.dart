@@ -195,6 +195,7 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
             }
             _actualizarConteoBuses();
             _actualizarMarcadoresMapa();
+            unawaited(_attendanceController.reEvaluarConUltimaPosicion());
           },
           onError: (Object error) {
             debugPrint('Error en listener Firestore buses_activos: $error');
@@ -203,9 +204,11 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
   }
 
   Future<void> _inicializarPantalla() async {
+    Position? ultimaPosicion;
     try {
       final last = await Geolocator.getLastKnownPosition();
       if (last != null && !last.isMocked && mounted) {
+        ultimaPosicion = last;
         final pos = LatLng(last.latitude, last.longitude);
         _centroInicial = pos;
         _miUbicacion = pos;
@@ -219,6 +222,9 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     });
 
     _attendanceController.iniciar();
+    if (ultimaPosicion != null) {
+      unawaited(_attendanceController.actualizarPosicion(ultimaPosicion));
+    }
     await Future.wait([
       _obtenerUbicacionInicialUsuario(),
       _cargarTodasLasParadas(),
@@ -294,7 +300,7 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     );
   }
 
-  Future<LatLng?> _obtenerPosicionGPS() async {
+  Future<Position?> _obtenerPositionGPSCompleta() async {
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -303,17 +309,25 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
         ),
       );
       if (!position.isMocked) {
-        return LatLng(position.latitude, position.longitude);
+        return position;
       }
     } catch (_) {}
 
     try {
       final lastPosition = await Geolocator.getLastKnownPosition();
       if (lastPosition != null && !lastPosition.isMocked) {
-        return LatLng(lastPosition.latitude, lastPosition.longitude);
+        return lastPosition;
       }
     } catch (_) {}
 
+    return null;
+  }
+
+  Future<LatLng?> _obtenerPosicionGPS() async {
+    final pos = await _obtenerPositionGPSCompleta();
+    if (pos != null) {
+      return LatLng(pos.latitude, pos.longitude);
+    }
     return _miUbicacion;
   }
 
@@ -337,15 +351,22 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
   Future<void> _obtenerUbicacionInicialUsuario() async {
     try {
       final ok = await _trackingService.solicitarPermisos();
-      if (!ok) return;
+      if (!ok || !mounted) return;
 
-      final posLatLng = await _obtenerPosicionGPS();
-      if (posLatLng != null && mounted) {
+      // Reinicia el stream tras confirmar permisos por si se concedieron recién.
+      if (!_routeController.trackingActivo) {
+        _attendanceController.iniciar();
+      }
+
+      final position = await _obtenerPositionGPSCompleta();
+      if (position != null && mounted) {
+        final posLatLng = LatLng(position.latitude, position.longitude);
         _miUbicacion = posLatLng;
         _centroInicial = posLatLng;
         if (!_routeController.trackingActivo) {
           _miUbicacionNotifier.value = posLatLng;
           _moverMapaSeguro(posLatLng, 15.0);
+          unawaited(_attendanceController.actualizarPosicion(position));
         }
       }
     } catch (e) {

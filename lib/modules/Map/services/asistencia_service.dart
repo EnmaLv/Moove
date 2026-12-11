@@ -16,25 +16,38 @@ class BusCercano {
 }
 
 class AsistenciaService {
-  static const double radioMetros = 35.0;
+  static const double radioMetros = 40.0;
+  static const double radioSalidaMetros = 55.0;
   static const Duration cooldown = Duration(minutes: 10);
   static const _prefsPrefix = 'asistencia_ultimo_';
 
+  final double Function(LatLng a, LatLng b) _distanceFn;
+
+  AsistenciaService({double Function(LatLng a, LatLng b)? distanceFn})
+    : _distanceFn = distanceFn ?? _defaultDistance;
+
+  static double _defaultDistance(LatLng a, LatLng b) {
+    return Geolocator.distanceBetween(
+      a.latitude,
+      a.longitude,
+      b.latitude,
+      b.longitude,
+    );
+  }
+
+  double distanciaEntre(LatLng a, LatLng b) => _distanceFn(a, b);
+
   List<BusCercano> detectarBusesCercanos(
     LatLng miPosicion,
-    Map<String, BusEnMapa> busesActivos,
-  ) {
+    Map<String, BusEnMapa> busesActivos, {
+    double maxRadio = radioMetros,
+  }) {
     final resultado = <BusCercano>[];
 
     busesActivos.forEach((viajeId, bus) {
-      final distancia = Geolocator.distanceBetween(
-        miPosicion.latitude,
-        miPosicion.longitude,
-        bus.posicion.latitude,
-        bus.posicion.longitude,
-      );
+      final distancia = _distanceFn(miPosicion, bus.posicion);
 
-      if (distancia <= radioMetros) {
+      if (distancia <= maxRadio) {
         resultado.add(
           BusCercano(viajeId: viajeId, bus: bus, distanciaMetros: distancia),
         );
