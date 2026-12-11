@@ -1,18 +1,23 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'firebase_options.dart';
+import 'modules/auth/login.dart';
 import 'modules/splash/splash_screen.dart';
+import 'services/api_service.dart';
 import 'widgets/app_bar.dart';
 import 'services/notificaciones_service.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'services/sync_service.dart';
 
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
 void main() async {
   WidgetsBinding widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
   FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
-  await dotenv.load(fileName: '.env');
 
   try {
     await Firebase.initializeApp(
@@ -21,10 +26,17 @@ void main() async {
 
     if (!kIsWeb) {
       await NotificacionesService.inicializar();
-      await SyncService.instance.initialize();
     }
   } catch (e) {
-    debugPrint('Error durante la inicialización: $e');
+    debugPrint('Error durante la inicialización de Firebase: $e');
+  }
+
+  if (!kIsWeb) {
+    try {
+      await SyncService.instance.initialize();
+    } catch (e) {
+      debugPrint('Error inicializando SyncService: $e');
+    }
   }
 
   final themeProvider = AppThemeProvider();
@@ -41,22 +53,59 @@ class BusApp extends StatefulWidget {
   State<BusApp> createState() => _BusAppState();
 }
 
-class _BusAppState extends State<BusApp> {
+class _BusAppState extends State<BusApp> with WidgetsBindingObserver {
+  StreamSubscription<String>? _sessionExpiredSub;
+
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _handleSessionExpired(String message) {
+    rootNavigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          themeProvider: widget.themeProvider,
+          sessionMessage: message,
+        ),
+      ),
+      (route) => false,
+    );
+    rootScaffoldMessengerKey.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   void initState() {
     super.initState();
-    widget.themeProvider.addListener(() => setState(() {}));
+    WidgetsBinding.instance.addObserver(this);
+    widget.themeProvider.addListener(_onThemeChanged);
+    _sessionExpiredSub = ApiService.onSessionExpired.listen(
+      _handleSessionExpired,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && ApiService.hasActiveToken) {
+      unawaited(ApiService.validateSession(notifyOnExpiry: true));
+    }
   }
 
   @override
   void dispose() {
-    widget.themeProvider.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.themeProvider.removeListener(_onThemeChanged);
+    _sessionExpiredSub?.cancel();
+    unawaited(ApiService.stopSessionWatcher());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: rootNavigatorKey,
+      scaffoldMessengerKey: rootScaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       title: 'Moove',
       themeMode: widget.themeProvider.themeMode,

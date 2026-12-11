@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../model/bus_fuel_type_model.dart';
+import 'common/bus_status_toggle.dart';
 
 class FuelTypeCard extends StatelessWidget {
   final BusTipoCombustible combustible;
@@ -65,20 +66,7 @@ class FuelTypeCard extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            GestureDetector(
-              onTap: onToggle,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 38,
-                height: 22,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), color: combustible.estado ? _red : Colors.grey[300]),
-                child: AnimatedAlign(
-                  duration: const Duration(milliseconds: 200),
-                  alignment: combustible.estado ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(margin: const EdgeInsets.all(2), width: 18, height: 18, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white)),
-                ),
-              ),
-            ),
+            BusStatusToggle(active: combustible.estado, onTap: onToggle),
             const SizedBox(width: 8),
             IconButton(
               icon: const Icon(Icons.edit_outlined, size: 20),

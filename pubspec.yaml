@@ -17,6 +17,7 @@ dependencies:
   flutter_svg: ^2.0.10+1
   http: ^1.2.0
   flutter_dotenv: ^6.0.0
+  flutter_secure_storage: ^11.2.0
   shared_preferences: ^2.5.4
   flutter:
     sdk: flutter
@@ -46,7 +47,6 @@ flutter_launcher_icons:
 
 flutter:
   assets:
-    - .env
     - assets/animations/moove_splash.json
     - assets/icons/Moove_Bus.svg
   uses-material-design: true

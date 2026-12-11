@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'theme_toggle.dart';
 
 class NavItem {
   final String label;
@@ -23,16 +24,20 @@ class AppThemeProvider extends ChangeNotifier {
   ThemeMode get themeMode => _isDark ? ThemeMode.dark : ThemeMode.light;
 
   Future<void> loadPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    _isDark = prefs.getBool('dark_mode') ?? false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _isDark = prefs.getBool('dark_mode') ?? false;
+    } catch (_) {}
     notifyListeners();
   }
 
   Future<void> toggle() async {
     _isDark = !_isDark;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('dark_mode', _isDark);
     notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('dark_mode', _isDark);
+    } catch (_) {}
   }
 }
 
@@ -90,7 +95,11 @@ class _AppBottomNavState extends State<AppBottomNav>
   void _toggleExpanded() {
     HapticFeedback.lightImpact();
     setState(() => _expanded = !_expanded);
-    _expanded ? _expandCtrl.forward() : _expandCtrl.reverse();
+    if (_expanded) {
+      _expandCtrl.forward();
+    } else {
+      _expandCtrl.reverse();
+    }
   }
 
   static const _maxVisible = 4;
@@ -110,90 +119,92 @@ class _AppBottomNavState extends State<AppBottomNav>
             ? const Color(0xFF888888)
             : const Color(0xFF666666);
 
-        return AnimatedBuilder(
-          animation: _expandAnim,
-          builder: (context, _) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_expandAnim.value > 0)
-                  FadeTransition(
-                    opacity: _fadeAnim,
-                    child: SizeTransition(
-                      sizeFactor: _expandAnim,
-                      axisAlignment: 1,
-                      child: _ExpandedPanel(
-                        items: widget.items,
-                        currentIndex: widget.currentIndex,
-                        onTap: (i) {
-                          widget.onTap(i);
-                          _toggleExpanded();
-                        },
-                        themeProvider: widget.themeProvider,
-                        userName: widget.userName,
-                        userRole: widget.userRole,
-                        onLogout: widget.onLogout,
-                        bgColor: bgColor,
-                        divider: divider,
-                        textCol: textCol,
-                        subCol: subCol,
-                        isDark: isDark,
-                      ),
-                    ),
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedBuilder(
+              animation: _expandAnim,
+              child: _ExpandedPanel(
+                items: widget.items,
+                currentIndex: widget.currentIndex,
+                onTap: (i) {
+                  widget.onTap(i);
+                  _toggleExpanded();
+                },
+                themeProvider: widget.themeProvider,
+                userName: widget.userName,
+                userRole: widget.userRole,
+                onLogout: widget.onLogout,
+                bgColor: bgColor,
+                divider: divider,
+                textCol: textCol,
+                subCol: subCol,
+                isDark: isDark,
+              ),
+              builder: (context, child) {
+                if (_expandAnim.value <= 0) {
+                  return const SizedBox.shrink();
+                }
+                return FadeTransition(
+                  opacity: _fadeAnim,
+                  child: SizeTransition(
+                    sizeFactor: _expandAnim,
+                    alignment: Alignment.bottomCenter,
+                    child: child,
                   ),
-
-                Container(
-                  decoration: BoxDecoration(
-                    color: bgColor,
-                    border: Border(top: BorderSide(color: divider, width: 1)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: isDark ? 0.4 : 0.08,
+                );
+              },
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: bgColor,
+                border: Border(top: BorderSide(color: divider, width: 1)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: isDark ? 0.4 : 0.08,
+                    ),
+                    blurRadius: 16,
+                    offset: const Offset(0, -4),
+                  ),
+                ],
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      ...List.generate(
+                        widget.items.length > _maxVisible
+                            ? _maxVisible
+                            : widget.items.length,
+                        (i) => Expanded(
+                          child: _NavBarItem(
+                            item: widget.items[i],
+                            isActive: widget.currentIndex == i,
+                            isDark: isDark,
+                            onTap: () => widget.onTap(i),
+                          ),
                         ),
-                        blurRadius: 16,
-                        offset: const Offset(0, -4),
+                      ),
+                      Expanded(
+                        child: _ExpandButton(
+                          expanded: _expanded,
+                          isDark: isDark,
+                          hasMore: widget.items.length > _maxVisible,
+                          onTap: _toggleExpanded,
+                        ),
                       ),
                     ],
                   ),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        children: [
-                          ...List.generate(
-                            widget.items.length > _maxVisible
-                                ? _maxVisible
-                                : widget.items.length,
-                            (i) => Expanded(
-                              child: _NavBarItem(
-                                item: widget.items[i],
-                                isActive: widget.currentIndex == i,
-                                isDark: isDark,
-                                onTap: () => widget.onTap(i),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: _ExpandButton(
-                              expanded: _expanded,
-                              isDark: isDark,
-                              hasMore: widget.items.length > _maxVisible,
-                              onTap: _toggleExpanded,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ),
-              ],
-            );
-          },
+              ),
+            ),
+          ],
         );
       },
     );
@@ -449,7 +460,10 @@ class _ExpandedPanel extends StatelessWidget {
                     ],
                   ),
                 ),
-                _ThemeToggle(themeProvider: themeProvider, isDark: isDark),
+                ThemeToggle(
+                  isDark: isDark,
+                  onToggle: themeProvider.toggle,
+                ),
               ],
             ),
           ),
@@ -469,70 +483,76 @@ class _ExpandedPanel extends StatelessWidget {
             ),
           ),
 
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
+          Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 4,
-              childAspectRatio: 0.9,
-              crossAxisSpacing: 4,
-              mainAxisSpacing: 4,
-            ),
-            itemCount: items.length,
-            itemBuilder: (_, i) {
-              final isActive = currentIndex == i;
-              return GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  onTap(i);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  decoration: BoxDecoration(
-                    color: isActive
-                        ? _red.withValues(alpha: 0.1)
-                        : (isDark
-                              ? const Color(0xFF2A2A2A)
-                              : const Color(0xFFF8F8F8)),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isActive
-                          ? _red.withValues(alpha: 0.4)
-                          : Colors.transparent,
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        isActive
-                            ? (items[i].activeIcon ?? items[i].icon)
-                            : items[i].icon,
-                        size: 24,
-                        color: isActive ? _red : subCol,
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        items[i].label,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: isActive
-                              ? FontWeight.w700
-                              : FontWeight.w400,
-                          color: isActive ? _red : textCol,
-                          height: 1.2,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const spacing = 4.0;
+                final tileWidth = (constraints.maxWidth - spacing * 3) / 4;
+                final tileHeight = tileWidth / 0.9;
+                return Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  children: List.generate(items.length, (i) {
+                    final isActive = currentIndex == i;
+                    return SizedBox(
+                      width: tileWidth,
+                      height: tileHeight,
+                      child: GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          onTap(i);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          decoration: BoxDecoration(
+                            color: isActive
+                                ? _red.withValues(alpha: 0.1)
+                                : (isDark
+                                      ? const Color(0xFF2A2A2A)
+                                      : const Color(0xFFF8F8F8)),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isActive
+                                  ? _red.withValues(alpha: 0.4)
+                                  : Colors.transparent,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                isActive
+                                    ? (items[i].activeIcon ?? items[i].icon)
+                                    : items[i].icon,
+                                size: 24,
+                                color: isActive ? _red : subCol,
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                items[i].label,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: isActive
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                  color: isActive ? _red : textCol,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              );
-            },
+                    );
+                  }),
+                );
+              },
+            ),
           ),
 
           Divider(color: divider, height: 1),
@@ -561,76 +581,6 @@ class _ExpandedPanel extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _ThemeToggle extends StatelessWidget {
-  final AppThemeProvider themeProvider;
-  final bool isDark;
-  static const _red = Color(0xFFB71C1C);
-
-  const _ThemeToggle({required this.themeProvider, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        themeProvider.toggle();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        width: 52,
-        height: 28,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: isDark ? _red : const Color(0xFFE0E0E0),
-        ),
-        child: Stack(
-          children: [
-            const Positioned(
-              left: 6,
-              top: 5,
-              child: Icon(
-                Icons.nightlight_round,
-                size: 16,
-                color: Colors.white,
-              ),
-            ),
-            const Positioned(
-              right: 6,
-              top: 5,
-              child: Icon(
-                Icons.wb_sunny_rounded,
-                size: 16,
-                color: Color(0xFF999999),
-              ),
-            ),
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeInOutCubic,
-              left: isDark ? 4 : 24,
-              top: 3,
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.2),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

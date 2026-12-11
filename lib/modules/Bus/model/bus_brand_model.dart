@@ -1,3 +1,5 @@
+import '../utils/json_parse.dart';
+
 class BusMarca {
   final int id;
   final String nombre;
@@ -15,9 +17,9 @@ class BusMarca {
     final rawEstado = j['estado'] ?? j['status_id'];
 
     return BusMarca(
-      id: _toInt(rawId),
+      id: JsonParse.toInt(rawId),
       nombre: rawNombre.toString(),
-      estado: rawEstado == true || rawEstado == 1,
+      estado: JsonParse.toBool(rawEstado),
     );
   }
 
@@ -26,7 +28,4 @@ class BusMarca {
         nombre: nombre ?? this.nombre,
         estado: estado ?? this.estado,
       );
-
-  static int _toInt(dynamic v) =>
-      v is int ? v : int.parse(v?.toString() ?? '0');
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../model/bus_vehicle_model.dart';
+import 'common/bus_status_toggle.dart';
 
 class VehicleCard extends StatelessWidget {
   final BusVehiculo vehiculo;
@@ -55,6 +56,9 @@ class VehicleCard extends StatelessWidget {
       backgroundColor: Colors.transparent,
       builder: (context) {
         return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.85,
+          ),
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: sheetBg,
@@ -134,67 +138,75 @@ class VehicleCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               const Divider(),
-              const SizedBox(height: 10),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(height: 10),
+                      _buildDetailRow(
+                        Icons.directions_car_outlined,
+                        'Marca y Modelo',
+                        '${vehiculo.marcaNombre} ${vehiculo.modeloNombre}',
+                      ),
+                      _buildDetailRow(
+                        Icons.calendar_today_outlined,
+                        'Año de fabricación',
+                        '${vehiculo.anio}',
+                      ),
+                      _buildDetailRow(
+                        Icons.color_lens_outlined,
+                        'Color del Vehículo',
+                        vehiculo.color,
+                      ),
+                      _buildDetailRow(
+                        Icons.groups_outlined,
+                        'Capacidad autorizada',
+                        '${vehiculo.cantidadPasajeros} Pasajeros',
+                      ),
+                      _buildDetailRow(
+                        Icons.local_gas_station_outlined,
+                        'Combustible',
+                        vehiculo.combustibleNombre,
+                      ),
+                      _buildDetailRow(
+                        Icons.opacity_outlined,
+                        'Capacidad del Tanque',
+                        '${vehiculo.capacidadTanqueLitros.toStringAsFixed(1)} Litros',
+                      ),
+                      _buildDetailRow(
+                        Icons.speed_outlined,
+                        'Rendimiento estimado',
+                        '${vehiculo.consumoLitrosKm.toStringAsFixed(3)} L/Km',
+                      ),
+                      _buildDetailRow(
+                        Icons.ev_station_outlined,
+                        'Bocas de Llenado',
+                        '${vehiculo.cantidadBocas}',
+                      ),
+                      _buildDetailRow(
+                        Icons.timeline,
+                        'Kilometraje Actual',
+                        '${vehiculo.kmActual.toStringAsFixed(0)} KM',
+                      ),
+                      _buildDetailRow(
+                        Icons.build_circle_outlined,
+                        'Próximo Mantenimiento',
+                        '${vehiculo.kmProximoMantenimiento.toStringAsFixed(0)} KM',
+                      ),
+                      _buildDetailRow(
+                        Icons.business_outlined,
+                        'Sede asignada',
+                        vehiculo.sedeNombre,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
 
-              _buildDetailRow(
-                Icons.directions_car_outlined,
-                'Marca y Modelo',
-                '${vehiculo.marcaNombre} ${vehiculo.modeloNombre}',
-              ),
-              _buildDetailRow(
-                Icons.calendar_today_outlined,
-                'Año de fabricación',
-                '${vehiculo.anio}',
-              ),
-              _buildDetailRow(
-                Icons.color_lens_outlined,
-                'Color del Vehículo',
-                vehiculo.color,
-              ),
-              _buildDetailRow(
-                Icons.groups_outlined,
-                'Capacidad autorizada',
-                '${vehiculo.cantidadPasajeros} Pasajeros',
-              ),
-              _buildDetailRow(
-                Icons.local_gas_station_outlined,
-                'Combustible',
-                vehiculo.combustibleNombre,
-              ),
-              _buildDetailRow(
-                Icons.opacity_outlined,
-                'Capacidad del Tanque',
-                '${vehiculo.capacidadTanqueLitros.toStringAsFixed(1)} Litros',
-              ),
-              _buildDetailRow(
-                Icons.speed_outlined,
-                'Rendimiento estimado',
-                '${vehiculo.consumoLitrosKm.toStringAsFixed(3)} L/Km',
-              ),
-              _buildDetailRow(
-                Icons.ev_station_outlined,
-                'Bocas de Llenado',
-                '${vehiculo.cantidadBocas}',
-              ),
-              _buildDetailRow(
-                Icons.timeline,
-                'Kilometraje Actual',
-                '${vehiculo.kmActual.toStringAsFixed(0)} KM',
-              ),
-              _buildDetailRow(
-                Icons.build_circle_outlined,
-                'Próximo Mantenimiento',
-                '${vehiculo.kmProximoMantenimiento.toStringAsFixed(0)} KM',
-              ),
-              _buildDetailRow(
-                Icons.business_outlined,
-                'Sede asignada',
-                vehiculo.sedeNombre,
-              ),
-
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
@@ -228,13 +240,18 @@ class VehicleCard extends StatelessWidget {
           Icon(icon, size: 18, color: _red.withValues(alpha: 0.6)),
           const SizedBox(width: 12),
           Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
-          const Spacer(),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: isDark ? Colors.white : const Color(0xFF1A1A1A),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white : const Color(0xFF1A1A1A),
+              ),
             ),
           ),
         ],
@@ -270,119 +287,132 @@ class VehicleCard extends StatelessWidget {
               ? BorderSide.none
               : BorderSide(color: Colors.grey.withValues(alpha: 0.3)),
         ),
-        child: ListTile(
+        child: InkWell(
           onTap: () => _mostrarDetalles(context),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 8,
-          ),
-          leading: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: vehiculo.activo
-                  ? _red.withValues(alpha: 0.1)
-                  : Colors.grey.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              Icons.directions_bus_rounded,
-              color: vehiculo.activo ? _red : Colors.grey,
-              size: 22,
-            ),
-          ),
-          title: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  vehiculo.placa,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                    letterSpacing: 0.5,
-                    color: vehiculo.activo
-                        ? (isDark ? Colors.white : const Color(0xFF1A1A1A))
-                        : Colors.grey,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: estadoColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  _obtenerTextoEstado(),
-                  style: TextStyle(
-                    color: estadoColor,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              '${vehiculo.marcaNombre} ${vehiculo.modeloNombre} (${vehiculo.anio})\nCapacidad: ${vehiculo.cantidadPasajeros} Pasajeros',
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: onToggle,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  width: 36,
-                  height: 20,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  margin: const EdgeInsets.only(top: 2),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    color: vehiculo.activo ? _red : Colors.grey[300],
+                    color: vehiculo.activo
+                        ? _red.withValues(alpha: 0.1)
+                        : Colors.grey.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  child: AnimatedAlign(
-                    duration: const Duration(milliseconds: 200),
-                    alignment: vehiculo.activo
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: Container(
-                      margin: const EdgeInsets.all(2),
-                      width: 16,
-                      height: 16,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white,
-                      ),
-                    ),
+                  child: Icon(
+                    Icons.directions_bus_rounded,
+                    color: vehiculo.activo ? _red : Colors.grey,
+                    size: 22,
                   ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                onPressed: onEdit,
-                color: const Color(0xFF555555),
-                constraints: const BoxConstraints(),
-                padding: EdgeInsets.zero,
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                onPressed: onDelete,
-                color: _red,
-                constraints: const BoxConstraints(),
-                padding: EdgeInsets.zero,
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              vehiculo.placa,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                                letterSpacing: 0.5,
+                                color: vehiculo.activo
+                                    ? (isDark
+                                          ? Colors.white
+                                          : const Color(0xFF1A1A1A))
+                                    : Colors.grey,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          BusStatusToggle(
+                            active: vehiculo.activo,
+                            onTap: onToggle,
+                            width: 36,
+                            height: 20,
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            onPressed: onEdit,
+                            color: const Color(0xFF555555),
+                            tooltip: 'Editar',
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.all(4),
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            onPressed: onDelete,
+                            color: _red,
+                            tooltip: 'Eliminar',
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.all(4),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: estadoColor.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              _obtenerTextoEstado(),
+                              style: TextStyle(
+                                color: estadoColor,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Capacidad: ${vehiculo.cantidadPasajeros} Pasajeros',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? Colors.white54 : Colors.black54,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${vehiculo.marcaNombre} ${vehiculo.modeloNombre} (${vehiculo.anio})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white54 : Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

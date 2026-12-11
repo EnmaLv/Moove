@@ -1,3 +1,5 @@
+import '../utils/json_parse.dart';
+
 class BusViaje {
   final int id;
   final String? turno;
@@ -18,16 +20,15 @@ class BusViaje {
   });
 
   factory BusViaje.fromJson(Map<String, dynamic> j) {
-    final vehiculo = (j['vehiculo'] ?? j['vehiculo_transporte'] ?? {})
-        as Map<String, dynamic>;
-    final ruta = (j['bus_ruta'] ??
-            j['ruta_transporte'] ??
-            j['ruta'] ??
-            {}) as Map<String, dynamic>;
-    final conductor = (j['conductor'] ?? {}) as Map<String, dynamic>;
-    final persona = (conductor['persona'] ??
-            conductor['usuario']?['persona'] ??
-            {}) as Map<String, dynamic>;
+    final vehiculo = JsonParse.asMap(j['vehiculo'] ?? j['vehiculo_transporte']);
+    final ruta = JsonParse.asMap(
+      j['bus_ruta'] ?? j['ruta_transporte'] ?? j['ruta'],
+    );
+    final conductor = JsonParse.asMap(j['conductor']);
+    final usuario = JsonParse.asMap(conductor['usuario']);
+    final persona = JsonParse.asMap(
+      conductor['persona'] ?? usuario['persona'],
+    );
 
     final rawId = j['id'] ?? j['id_vjt'];
     final rawTurno = j['turno'] ?? j['turno_vjt'];
@@ -44,7 +45,7 @@ class BusViaje {
         conductor['nombre_use'];
 
     return BusViaje(
-      id: _toInt(rawId),
+      id: JsonParse.toInt(rawId),
       turno: rawTurno?.toString(),
       estado: rawEstado.toString(),
       fechaInicio: rawFecha?.toString(),
@@ -56,7 +57,4 @@ class BusViaje {
 
   bool get enCurso => estado == 'en_curso';
   bool get programado => estado == 'programado';
-
-  static int _toInt(dynamic v) =>
-      v is int ? v : int.parse(v?.toString() ?? '0');
 }

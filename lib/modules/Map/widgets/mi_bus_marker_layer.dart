@@ -52,7 +52,9 @@ class MiBusMarkerLayer extends StatelessWidget {
     return ValueListenableBuilder<MiBusEstado>(
       valueListenable: notifier,
       builder: (context, estado, _) {
-        if (estado.posicion == null) return const SizedBox.shrink();
+        if (estado.posicion == null || !estado.activo) {
+          return const SizedBox.shrink();
+        }
 
         return MarkerLayer(
           markers: [

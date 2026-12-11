@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lottie/lottie.dart';
@@ -20,6 +21,8 @@ class _MooveSplashScreenState extends State<MooveSplashScreen>
   late final AnimationController _lottieCtrl;
   late final AnimationController _exitCtrl;
   late final Animation<double> _exitFade;
+  Timer? _fallbackTimer;
+  bool _started = false;
 
   @override
   void initState() {
@@ -35,36 +38,57 @@ class _MooveSplashScreenState extends State<MooveSplashScreen>
 
     _exitCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 500),
+      duration: const Duration(milliseconds: 250),
     );
 
     _exitFade = Tween<double>(
       begin: 1.0,
       end: 0.0,
     ).animate(CurvedAnimation(parent: _exitCtrl, curve: Curves.easeIn));
+
+    _fallbackTimer = Timer(const Duration(seconds: 3), () {
+      FlutterNativeSplash.remove();
+      if (mounted) {
+        _startSequence();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _fallbackTimer?.cancel();
     _lottieCtrl.dispose();
     _exitCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _startSequence() async {
-    final sessionFuture = ApiService.getSavedSession().catchError((_) => null);
-    await _lottieCtrl.forward(from: 0.0);
-    final activeSession = await sessionFuture;
+    if (_started) return;
+    _started = true;
+
+    final validFuture = ApiService.validateSession().catchError((_) => false);
+    if (_lottieCtrl.duration != null) {
+      await _lottieCtrl.forward(from: 0.0);
+    }
+
+    final isValid = await validFuture;
+    final activeSession = isValid
+        ? await ApiService.getSavedSession().catchError((_) => null)
+        : null;
 
     if (!mounted) return;
     await _exitCtrl.forward();
 
     if (!mounted) return;
 
-    if (activeSession != null && activeSession['success'] == true) {
+    if (activeSession != null &&
+        activeSession['success'] == true &&
+        activeSession['usuario'] is Map<String, dynamic>) {
       _navigateToMap(
         activeSession['usuario'] as Map<String, dynamic>,
-        activeSession['roles'] as List<dynamic>? ?? [],
+        activeSession['roles'] is List<dynamic>
+            ? activeSession['roles'] as List<dynamic>
+            : <dynamic>[],
       );
     } else {
       _navigateToLogin();
@@ -74,7 +98,7 @@ class _MooveSplashScreenState extends State<MooveSplashScreen>
   void _navigateToLogin() {
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 800),
+        transitionDuration: const Duration(milliseconds: 350),
         pageBuilder: (_, _, _) =>
             LoginScreen(themeProvider: widget.themeProvider),
         transitionsBuilder: (_, animation, _, child) {
@@ -87,7 +111,7 @@ class _MooveSplashScreenState extends State<MooveSplashScreen>
   void _navigateToMap(Map<String, dynamic> usuario, List<dynamic> roles) {
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 800),
+        transitionDuration: const Duration(milliseconds: 350),
         pageBuilder: (_, _, _) => MoviMap(
           themeProvider: widget.themeProvider,
           usuario: usuario,
@@ -113,9 +137,26 @@ class _MooveSplashScreenState extends State<MooveSplashScreen>
               controller: _lottieCtrl,
               fit: BoxFit.cover,
               onLoaded: (composition) {
+                if (!mounted) return;
+                _fallbackTimer?.cancel();
                 _lottieCtrl.duration = composition.duration;
                 FlutterNativeSplash.remove();
                 _startSequence();
+              },
+              errorBuilder: (context, error, stackTrace) {
+                FlutterNativeSplash.remove();
+                if (!_started) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _startSequence();
+                  });
+                }
+                return const Center(
+                  child: Icon(
+                    Icons.directions_bus_rounded,
+                    size: 72,
+                    color: Colors.white,
+                  ),
+                );
               },
             ),
           ),

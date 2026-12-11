@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../model/bus_fuel_type_model.dart';
+import 'common/bus_form_sheet_shell.dart';
 
 class FuelTypeFormSheet extends StatefulWidget {
   final BusTipoCombustible? combustible;
@@ -13,7 +14,9 @@ class _FuelTypeFormSheetState extends State<FuelTypeFormSheet> {
   static const _red = Color(0xFFB71C1C);
   late TextEditingController _nameCtrl;
   late TextEditingController _descCtrl;
+  bool _submitted = false;
   String? _nameError;
+  String? _descError;
 
   bool get _esEditar => widget.combustible != null;
 
@@ -21,7 +24,11 @@ class _FuelTypeFormSheetState extends State<FuelTypeFormSheet> {
   void initState() {
     super.initState();
     _nameCtrl = TextEditingController(text: widget.combustible?.nombre ?? '');
-    _descCtrl = TextEditingController(text: widget.combustible?.descripcion == 'Ninguna' ? '' : widget.combustible?.descripcion ?? '');
+    _descCtrl = TextEditingController(
+      text: widget.combustible?.descripcion == 'Ninguna'
+          ? ''
+          : widget.combustible?.descripcion ?? '',
+    );
   }
 
   @override
@@ -32,19 +39,30 @@ class _FuelTypeFormSheetState extends State<FuelTypeFormSheet> {
   }
 
   void _submit() {
+    if (_submitted) return;
     final nombre = _nameCtrl.text.trim();
     final descripcion = _descCtrl.text.trim();
 
+    String? nameErr;
+    String? descErr;
     if (nombre.isEmpty) {
-      setState(() => _nameError = 'El nombre es requerido.');
-      return;
+      nameErr = 'El nombre es requerido.';
+    } else if (nombre.length > 100) {
+      nameErr = 'Máximo 100 caracteres.';
     }
-    if (nombre.length > 100) {
-      setState(() => _nameError = 'Máximo 100 caracteres.');
+    if (descripcion.length > 255) {
+      descErr = 'Máximo 255 caracteres.';
+    }
+
+    if (nameErr != null || descErr != null) {
+      setState(() {
+        _nameError = nameErr;
+        _descError = descErr;
+      });
       return;
     }
 
-    // Retornamos un mapa estructurado con ambos campos recopilados
+    _submitted = true;
     Navigator.pop(context, {
       'nombre': nombre,
       'descripcion': descripcion.isEmpty ? 'Ninguna' : descripcion,
@@ -53,80 +71,59 @@ class _FuelTypeFormSheetState extends State<FuelTypeFormSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sheetBg = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
-
-    return Container(
-      padding: EdgeInsets.fromLTRB(24, 20, 24, 24 + bottom),
-      decoration: BoxDecoration(
-        color: sheetBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    return BusFormSheetShell(
+      title: _esEditar ? 'Editar Combustible' : 'Nuevo Combustible',
+      subtitle: _esEditar
+          ? 'Modifica los parámetros del combustible.'
+          : 'Agrega un nuevo tipo de combustible al sistema.',
+      submitLabel: _esEditar ? 'Guardar cambios' : 'Crear combustible',
+      isSubmitting: _submitted,
+      onSubmit: _submit,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Center(
-            child: Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2))),
-          ),
-          const SizedBox(height: 20),
-          Text(_esEditar ? 'Editar Combustible' : 'Nuevo Combustible', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Text(_esEditar ? 'Modifica los parámetros del combustible.' : 'Agrega un nuevo tipo de combustible al sistema.', style: const TextStyle(fontSize: 13, color: Color(0xFF888888))),
-          const SizedBox(height: 24),
-
-          // Campo Nombre
           TextField(
             controller: _nameCtrl,
             autofocus: !_esEditar,
             textCapitalization: TextCapitalization.words,
-            onChanged: (_) => setState(() => _nameError = null),
+            onChanged: (_) {
+              if (_nameError != null) setState(() => _nameError = null);
+            },
             decoration: InputDecoration(
               labelText: 'Nombre del combustible',
               hintText: 'Ej: Gasolina, Diésel, Gas Natural',
               errorText: _nameError,
               prefixIcon: const Icon(Icons.local_gas_station_outlined),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              focusedBorder: OutlineInputBorder(borderSide: const BorderSide(color: _red, width: 2), borderRadius: BorderRadius.circular(12)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide: const BorderSide(color: _red, width: 2),
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
           ),
           const SizedBox(height: 16),
-
-          // Campo Descripción
           TextField(
             controller: _descCtrl,
             maxLines: 2,
             textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) {
+              if (_descError != null) setState(() => _descError = null);
+            },
             decoration: InputDecoration(
               labelText: 'Descripción / Observaciones (Opcional)',
               hintText: 'Escribe detalles adicionales...',
+              errorText: _descError,
               prefixIcon: const Icon(Icons.description_outlined),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              focusedBorder: OutlineInputBorder(borderSide: const BorderSide(color: _red, width: 2), borderRadius: BorderRadius.circular(12)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide: const BorderSide(color: _red, width: 2),
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
-
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                  child: const Text('Cancelar'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: ElevatedButton(
-                  onPressed: _submit,
-                  style: ElevatedButton.styleFrom(backgroundColor: _red, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                  child: Text(_esEditar ? 'Guardar cambios' : 'Crear combustible', style: const TextStyle(fontWeight: FontWeight.w700)),
-                ),
-              ),
-            ],
           ),
         ],
       ),

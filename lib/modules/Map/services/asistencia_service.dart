@@ -16,7 +16,7 @@ class BusCercano {
 }
 
 class AsistenciaService {
-  static const double radioMetros = 15.0;
+  static const double radioMetros = 35.0;
   static const Duration cooldown = Duration(minutes: 10);
   static const _prefsPrefix = 'asistencia_ultimo_';
 
@@ -47,6 +47,7 @@ class AsistenciaService {
 
   Future<bool> puedeRegistrar(String viajeId) async {
     final prefs = await SharedPreferences.getInstance();
+    await _limpiarExpirados(prefs);
     final ultimaMs = prefs.getInt('$_prefsPrefix$viajeId');
     if (ultimaMs == null) return true;
     final ultima = DateTime.fromMillisecondsSinceEpoch(ultimaMs);
@@ -59,5 +60,18 @@ class AsistenciaService {
       '$_prefsPrefix$viajeId',
       DateTime.now().millisecondsSinceEpoch,
     );
+  }
+
+  Future<void> _limpiarExpirados(SharedPreferences prefs) async {
+    final ahora = DateTime.now();
+    final keys = prefs.getKeys().where((k) => k.startsWith(_prefsPrefix));
+    for (final key in keys) {
+      final ms = prefs.getInt(key);
+      if (ms == null ||
+          ahora.difference(DateTime.fromMillisecondsSinceEpoch(ms)) >
+              cooldown) {
+        await prefs.remove(key);
+      }
+    }
   }
 }

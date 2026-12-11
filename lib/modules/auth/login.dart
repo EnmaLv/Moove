@@ -1,13 +1,18 @@
 // login_screen.dart
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
 import '../Map/map_screen.dart';
 import '../../widgets/app_bar.dart';
+import '../../widgets/theme_toggle.dart';
 
 class LoginScreen extends StatefulWidget {
   final AppThemeProvider themeProvider;
-  const LoginScreen({super.key, required this.themeProvider});
+  final String? sessionMessage;
+  const LoginScreen({
+    super.key,
+    required this.themeProvider,
+    this.sessionMessage,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -31,6 +36,9 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
+    if (widget.sessionMessage != null && widget.sessionMessage!.isNotEmpty) {
+      _error = widget.sessionMessage;
+    }
     _animCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 600),
@@ -52,8 +60,10 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Future<void> _handleLogin() async {
+    if (_loading) return;
+
     final identifier = _identifierCtrl.text.trim();
-    final password = _passwordCtrl.text.trim();
+    final password = _passwordCtrl.text;
 
     if (identifier.isEmpty || password.isEmpty) {
       setState(() => _error = 'Por favor completa todos los campos.');
@@ -70,14 +80,17 @@ class _LoginScreenState extends State<LoginScreen>
     if (!mounted) return;
     setState(() => _loading = false);
 
-    if (result['success'] == true) {
+    if (result['success'] == true &&
+        result['usuario'] is Map<String, dynamic>) {
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => MoviMap(
             themeProvider: widget.themeProvider,
             usuario: result['usuario'] as Map<String, dynamic>,
-            roles: result['roles'] as List<dynamic>? ?? [],
+            roles: result['roles'] is List<dynamic>
+                ? result['roles'] as List<dynamic>
+                : <dynamic>[],
           ),
         ),
       );
@@ -118,9 +131,9 @@ class _LoginScreenState extends State<LoginScreen>
                 Positioned(
                   top: 16,
                   right: 20,
-                  child: _LoginThemeToggle(
-                    themeProvider: widget.themeProvider,
+                  child: ThemeToggle(
                     isDark: isDark,
+                    onToggle: widget.themeProvider.toggle,
                   ),
                 ),
               ],
@@ -244,7 +257,9 @@ class _LoginScreenState extends State<LoginScreen>
               TextField(
                 controller: _passwordCtrl,
                 obscureText: _obscure,
-                onSubmitted: (_) => _handleLogin(),
+                onSubmitted: (_) {
+                  if (!_loading) _handleLogin();
+                },
                 decoration: InputDecoration(
                   labelText: 'Contraseña',
                   hintText: 'Introduce tu contraseña',
@@ -272,7 +287,23 @@ class _LoginScreenState extends State<LoginScreen>
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton(
-                  onPressed: () {},
+                  onPressed: () {
+                    showDialog<void>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: const Text('Recuperar contraseña'),
+                        content: const Text(
+                          'Contacta al administrador de transporte para restablecer tu contraseña.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: const Text('Entendido'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                   style: TextButton.styleFrom(
                     foregroundColor: colorRed,
                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -319,71 +350,6 @@ class _LoginScreenState extends State<LoginScreen>
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LoginThemeToggle extends StatelessWidget {
-  final AppThemeProvider themeProvider;
-  final bool isDark;
-  static const _red = Color(0xFFB71C1C);
-
-  const _LoginThemeToggle(
-      {required this.themeProvider, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        themeProvider.toggle();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        width: 52,
-        height: 28,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          color: isDark ? _red : const Color(0xFFE0E0E0),
-        ),
-        child: Stack(
-          children: [
-            const Positioned(
-              left: 6,
-              top: 5,
-              child: Icon(Icons.nightlight_round,
-                  size: 16, color: Colors.white),
-            ),
-            const Positioned(
-              right: 6,
-              top: 5,
-              child: Icon(Icons.wb_sunny_rounded,
-                  size: 16, color: Color(0xFF999999)),
-            ),
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeInOutCubic,
-              left: isDark ? 4 : 24,
-              top: 3,
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.2),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );

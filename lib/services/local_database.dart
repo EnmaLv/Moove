@@ -1,8 +1,17 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
 class LocalDatabase {
+  static final LocalDatabase instance = LocalDatabase._();
+  LocalDatabase._();
+
   static Database? _database;
+
+  @visibleForTesting
+  static void setDatabaseForTest(Database? db) {
+    _database = db;
+  }
 
   static Future<Database> get database async {
     if (_database != null) return _database!;
@@ -35,5 +44,11 @@ class LocalDatabase {
     );
 
     return _database!;
+  }
+
+  Future<void> clearSyncQueue() async {
+    if (kIsWeb) return;
+    final db = await database;
+    await db.delete('sync_queue');
   }
 }

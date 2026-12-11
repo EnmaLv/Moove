@@ -5,17 +5,14 @@ class IniciarRutaPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _RutaBtn(
-          label: 'INICIAR RUTA',
-          icon: Icons.navigation_rounded,
-          color: const Color(0xFFB71C1C),
-          onTap: onReal,
-        ),
-        const SizedBox(height: 8),
-      ],
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: _RutaBtn(
+        label: 'INICIAR RUTA',
+        icon: Icons.navigation_rounded,
+        color: const Color(0xFFB71C1C),
+        onTap: onReal,
+      ),
     );
   }
 }
@@ -80,30 +77,38 @@ class CancelarRutaButton extends StatefulWidget {
 }
 
 class _CancelarRutaButtonState extends State<CancelarRutaButton> {
+  bool _dialogOpen = false;
+
   Future<void> _confirmar() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('¿Cancelar ruta?'),
-        content: const Text(
-          'Úsalo solo en caso de emergencia o accidente.\n'
-          'La ruta quedará marcada como cancelada.',
+    if (_dialogOpen) return;
+    _dialogOpen = true;
+    try {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('¿Cancelar ruta?'),
+          content: const Text(
+            'Úsalo solo en caso de emergencia o accidente.\n'
+            'La ruta quedará marcada como cancelada.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Continuar ruta'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Cancelar ruta'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Continuar ruta'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Cancelar ruta'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (confirm == true) widget.onTap();
+      );
+      if (!mounted) return;
+      if (confirm == true) widget.onTap();
+    } finally {
+      _dialogOpen = false;
+    }
   }
 
   @override

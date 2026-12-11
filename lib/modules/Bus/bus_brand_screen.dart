@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'service/bus_brand_service.dart';
 import 'model/bus_brand_model.dart';
-import 'widgets/bus_brand_stats_bar.dart';
+import 'utils/json_parse.dart';
+import 'widgets/common/bus_catalog_scaffold.dart';
+import 'widgets/common/bus_stats_bar.dart';
 import 'widgets/bus_brand_card.dart';
 import 'widgets/bus_brand_formsheet.dart';
-import 'package:moove/services/catalog_signal.dart';
 
 class BusMarcaScreen extends StatefulWidget {
   const BusMarcaScreen({super.key});
@@ -19,6 +20,8 @@ class _BusMarcaScreenState extends State<BusMarcaScreen> {
   List<BusMarca> _marcas = [];
   List<BusMarca> _filtradas = [];
   bool _cargando = true;
+  bool _mutando = false;
+  int _loadSeq = 0;
   String? _error;
   final _searchCtrl = TextEditingController();
 
@@ -27,24 +30,17 @@ class _BusMarcaScreenState extends State<BusMarcaScreen> {
     super.initState();
     _cargar();
     _searchCtrl.addListener(_filtrar);
-    CatalogSignal.notifier.addListener(_onCatalogChanged);
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
-    CatalogSignal.notifier.removeListener(_onCatalogChanged);
     super.dispose();
-  }
-
-  void _onCatalogChanged() {
-    if (mounted) {
-      _cargar();
-    }
   }
 
   Future<void> _cargar() async {
     if (!mounted) return;
+    final seq = ++_loadSeq;
     setState(() {
       _cargando = true;
       _error = null;
@@ -52,30 +48,32 @@ class _BusMarcaScreenState extends State<BusMarcaScreen> {
     try {
       final data = await BusMarcaService.getAll();
 
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _marcas = data;
-        _filtradas = data;
       });
+      _filtrar();
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
+      if (!mounted || seq != _loadSeq) return;
+      setState(() => _error = JsonParse.formatError(e));
     } finally {
-      if (!mounted) return;
-      setState(() => _cargando = false);
+      if (mounted && seq == _loadSeq) {
+        setState(() => _cargando = false);
+      }
     }
   }
 
   void _filtrar() {
-    final q = _searchCtrl.text.toLowerCase();
+    final q = _searchCtrl.text.trim().toLowerCase();
     setState(() {
-      _filtradas = _marcas
-          .where((m) => m.nombre.toLowerCase().contains(q))
-          .toList();
+      _filtradas = q.isEmpty
+          ? List<BusMarca>.from(_marcas)
+          : _marcas.where((m) => m.nombre.toLowerCase().contains(q)).toList();
     });
   }
 
   Future<void> _crearOEditar({BusMarca? marca}) async {
+    if (_mutando) return;
     final result = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -84,45 +82,52 @@ class _BusMarcaScreenState extends State<BusMarcaScreen> {
     );
     if (result == null || !mounted) return;
 
+    setState(() => _mutando = true);
     try {
       if (marca == null) {
         final nueva = await BusMarcaService.create(result);
         if (!mounted) return;
         setState(() {
           _marcas.add(nueva);
-          _filtrar();
         });
-        CatalogSignal.notifyChange();
+        _filtrar();
+        BusMarcaService.notifyChanged();
         _snack('Marca "${nueva.nombre}" creada.', success: true);
       } else {
         final actualizada = await BusMarcaService.update(marca.id, result);
-        if (!mounted) return; 
+        if (!mounted) return;
         setState(() {
           final i = _marcas.indexWhere((m) => m.id == marca.id);
           if (i != -1) _marcas[i] = actualizada;
-          _filtrar();
         });
-        CatalogSignal.notifyChange();
+        _filtrar();
+        BusMarcaService.notifyChanged();
         _snack('Marca actualizada.', success: true);
       }
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
   Future<void> _toggle(BusMarca marca) async {
+    if (_mutando) return;
+    setState(() => _mutando = true);
     try {
       await BusMarcaService.toggle(marca.id);
       if (!mounted) return;
       setState(() {
         final i = _marcas.indexWhere((m) => m.id == marca.id);
         if (i != -1) _marcas[i] = marca.copyWith(estado: !marca.estado);
-        _filtrar();
       });
-      CatalogSignal.notifyChange();
+      _filtrar();
+      BusMarcaService.notifyChanged();
       HapticFeedback.lightImpact();
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
@@ -140,113 +145,46 @@ class _BusMarcaScreenState extends State<BusMarcaScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF121212) : const Color(0xFFF5F5F5);
+    final activas = _marcas.where((m) => m.estado).length;
+    final inactivas = _marcas.length - activas;
 
-    return Scaffold(
-      backgroundColor: bg,
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_marca',
-        onPressed: () => _crearOEditar(),
-        backgroundColor: _red,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text(
-          'Nueva Marca',
-          style: TextStyle(fontWeight: FontWeight.w700),
+    return BusCatalogScaffold<BusMarca>(
+      searchController: _searchCtrl,
+      searchHint: 'Buscar marca...',
+      stats: [
+        BusStatItem(
+          label: 'Total',
+          value: _marcas.length,
+          color: const Color(0xFF1565C0),
         ),
-      ),
-
-      body: Column(
-        children: [
-          Container(
-            color: _red,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: TextField(
-              controller: _searchCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Buscar marca...',
-                hintStyle: const TextStyle(color: Colors.white60),
-                prefixIcon: const Icon(Icons.search, color: Colors.white70),
-                filled: true,
-                fillColor: Colors.white.withValues(alpha: 0.15),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-            ),
-          ),
-
-          StatsBar(marcas: _marcas),
-
-          Expanded(child: _buildBody(isDark)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBody(bool isDark) {
-    if (_cargando) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey),
-            const SizedBox(height: 12),
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            TextButton.icon(
-              onPressed: _cargar,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Reintentar'),
-            ),
-          ],
+        BusStatItem(
+          label: 'Activas',
+          value: activas,
+          color: const Color(0xFF2E7D32),
         ),
-      );
-    }
-
-    if (_filtradas.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.directions_car_outlined,
-              size: 48,
-              color: Colors.grey[400],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              _searchCtrl.text.isEmpty
-                  ? 'No hay marcas registradas.'
-                  : 'Sin resultados para "${_searchCtrl.text}".',
-              style: TextStyle(color: Colors.grey[500]),
-            ),
-          ],
+        BusStatItem(
+          label: 'Inactivas',
+          value: inactivas,
+          color: const Color(0xFF757575),
         ),
-      );
-    }
-
-    return RefreshIndicator(
+      ],
+      isLoading: _cargando,
+      error: _error,
+      onRetry: _cargar,
       onRefresh: _cargar,
-      color: _red,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-        itemCount: _filtradas.length,
-        itemBuilder: (_, i) => MarcaCard(
-          marca: _filtradas[i],
-          isDark: isDark,
-          onEdit: () => _crearOEditar(marca: _filtradas[i]),
-          onToggle: () => _toggle(_filtradas[i]),
-          onDelete: () => CatalogSignal.notifyChange(),
-        ),
+      items: _filtradas,
+      emptyIcon: Icons.directions_car_outlined,
+      emptyMessage: _searchCtrl.text.trim().isEmpty
+          ? 'No hay marcas registradas.'
+          : 'Sin resultados para "${_searchCtrl.text}".',
+      fabHeroTag: 'fab_marca',
+      fabLabel: 'Nueva Marca',
+      onCreate: _mutando ? null : () => _crearOEditar(),
+      itemBuilder: (_, marca, isDark) => MarcaCard(
+        marca: marca,
+        isDark: isDark,
+        onEdit: () => _crearOEditar(marca: marca),
+        onToggle: () => _toggle(marca),
       ),
     );
   }

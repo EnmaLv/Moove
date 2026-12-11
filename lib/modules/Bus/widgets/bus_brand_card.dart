@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import '../model/bus_brand_model.dart';
+import 'common/bus_status_toggle.dart';
 
 class MarcaCard extends StatelessWidget {
   final BusMarca marca;
   final bool isDark;
   final VoidCallback onEdit;
   final VoidCallback onToggle;
-  final VoidCallback onDelete;
 
   static const _red = Color(0xFFB71C1C);
 
@@ -15,7 +15,6 @@ class MarcaCard extends StatelessWidget {
     required this.isDark,
     required this.onEdit,
     required this.onToggle,
-    required this.onDelete,
   });
 
   @override
@@ -78,34 +77,7 @@ class MarcaCard extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Toggle activo/inactivo
-            GestureDetector(
-              onTap: onToggle,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 38,
-                height: 22,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(11),
-                  color: marca.estado ? _red : Colors.grey[300],
-                ),
-                child: AnimatedAlign(
-                  duration: const Duration(milliseconds: 200),
-                  alignment: marca.estado
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.all(2),
-                    width: 18,
-                    height: 18,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            BusStatusToggle(active: marca.estado, onTap: onToggle),
             const SizedBox(width: 8),
             // Editar
             IconButton(

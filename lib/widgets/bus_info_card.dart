@@ -49,11 +49,15 @@ class BusInfoCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Text(
-                      bus.placa,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                    Flexible(
+                      child: Text(
+                        bus.placa,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -120,8 +124,7 @@ class BusInfoCard extends StatelessWidget {
             onPressed: onClose,
             icon: const Icon(Icons.close, size: 18),
             color: const Color(0xFF888888),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           ),
         ],
       ),

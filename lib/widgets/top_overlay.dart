@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 
 class TopOverlay extends StatelessWidget {
   final Map<String, dynamic> usuario;
-  final bool esAdmin;
   final int busesActivos;
   static const _red = Color(0xFFB71C1C);
 
-  const TopOverlay({super.key, 
+  const TopOverlay({
+    super.key,
     required this.usuario,
-    required this.esAdmin,
     required this.busesActivos,
   });
 
   @override
   Widget build(BuildContext context) {
+    final nombre = usuario['nombre']?.toString();
+    final saludoNombre = (nombre != null && nombre.isNotEmpty)
+        ? nombre
+        : 'Usuario';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
@@ -33,7 +36,7 @@ class TopOverlay extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Hola, ${usuario['nombre'] ?? 'Usuario'}',
+              'Hola, $saludoNombre',
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,

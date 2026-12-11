@@ -1,16 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../widgets/app_bar.dart';
 import 'model/asistencia_pasajero_model.dart';
 import 'service/asistencia_pasajero_service.dart';
 import 'widgets/scanner_carnet_widget.dart';
-
-const _asistenciaItems = [
-  NavItem(
-    label: 'Asistencia',
-    icon: Icons.qr_code_scanner_outlined,
-    activeIcon: Icons.qr_code_scanner,
-  ),
-];
 
 class BusAsistenciaScreen extends StatefulWidget {
   final String? viajeIdActivo;
@@ -28,9 +21,10 @@ class BusAsistenciaScreen extends StatefulWidget {
 
 class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
   static const _red = Color(0xFFB71C1C);
+  static final RegExp _cedulaRegex = RegExp(r'^\d{6,10}$');
 
-  int _currentIndex = 0;
   bool _procesando = false;
+  String? _manualError;
   final List<ResultadoAsistencia> _historial = [];
   final TextEditingController _cedulaManualCtrl = TextEditingController();
 
@@ -40,8 +34,8 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
     super.dispose();
   }
 
-  Future<void> _registrar(String cedula) async {
-    if (_procesando || widget.viajeIdActivo == null) return;
+  Future<bool> _registrar(String cedula) async {
+    if (_procesando || widget.viajeIdActivo == null) return false;
     setState(() => _procesando = true);
 
     try {
@@ -49,10 +43,11 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
         viajeId: widget.viajeIdActivo!,
         cedula: cedula,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _historial.insert(0, resultado));
-    } catch (e) {
-      if (!mounted) return;
+      return resultado.exito || resultado.yaRegistrado;
+    } catch (_) {
+      if (!mounted) return false;
       setState(() => _historial.insert(
         0,
         const ResultadoAsistencia(
@@ -60,16 +55,26 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
           mensaje: 'Error de conexión al registrar.',
         ),
       ));
+      return false;
     } finally {
       if (mounted) setState(() => _procesando = false);
     }
   }
 
-  void _registrarManual() {
+  Future<void> _registrarManual() async {
+    if (_procesando) return;
     final cedula = _cedulaManualCtrl.text.trim();
-    if (cedula.isEmpty) return;
-    _cedulaManualCtrl.clear();
-    _registrar(cedula);
+    if (!_cedulaRegex.hasMatch(cedula)) {
+      setState(() => _manualError = 'Ingresa una cédula válida (6 a 10 dígitos).');
+      return;
+    }
+    setState(() => _manualError = null);
+    FocusScope.of(context).unfocus();
+
+    final limpiar = await _registrar(cedula);
+    if (mounted && limpiar) {
+      _cedulaManualCtrl.clear();
+    }
   }
 
   @override
@@ -82,6 +87,10 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
           title: const Text('Asistencia'),
           backgroundColor: _red,
           foregroundColor: Colors.white,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+            onPressed: () => Navigator.pop(context),
+          ),
         ),
         body: const Center(
           child: Padding(
@@ -93,12 +102,6 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
             ),
           ),
         ),
-        bottomNavigationBar: AppBottomNav(
-          items: _asistenciaItems,
-          currentIndex: _currentIndex,
-          onTap: (index) => setState(() => _currentIndex = index),
-          themeProvider: widget.themeProvider,
-        ),
       );
     }
 
@@ -109,29 +112,46 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
         backgroundColor: _red,
         foregroundColor: Colors.white,
         elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+          onPressed: () => Navigator.pop(context),
+        ),
       ),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: AspectRatio(
-              aspectRatio: 1.3,
-              child: ScannerCarnetWidget(
-                activo: !_procesando,
-                onDetectado: _registrar,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 230),
+              child: AspectRatio(
+                aspectRatio: 1.3,
+                child: ScannerCarnetWidget(
+                  activo: !_procesando,
+                  onDetectado: _registrar,
+                ),
               ),
             ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextField(
                     controller: _cedulaManualCtrl,
                     keyboardType: TextInputType.number,
+                    maxLength: 10,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) {
+                      if (_manualError != null) {
+                        setState(() => _manualError = null);
+                      }
+                    },
                     decoration: InputDecoration(
                       hintText: 'O ingresa la cédula manualmente',
+                      counterText: '',
+                      errorText: _manualError,
                       filled: true,
                       fillColor: isDark ? const Color(0xFF1F2937) : Colors.white,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -152,7 +172,10 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
               ],
             ),
           ),
-          if (_procesando) const LinearProgressIndicator(color: _red),
+          if (_procesando) ...[
+            const SizedBox(height: 8),
+            const LinearProgressIndicator(color: _red),
+          ],
           const SizedBox(height: 8),
           Expanded(
             child: _historial.isEmpty
@@ -160,7 +183,7 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
                     child: Text('Aún no hay registros en este viaje.', style: TextStyle(color: Colors.grey)),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     itemCount: _historial.length,
                     itemBuilder: (_, i) {
                       final r = _historial[i];
@@ -209,12 +232,6 @@ class _BusAsistenciaScreenState extends State<BusAsistenciaScreen> {
                   ),
           ),
         ],
-      ),
-      bottomNavigationBar: AppBottomNav(
-        items: _asistenciaItems,
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        themeProvider: widget.themeProvider,
       ),
     );
   }

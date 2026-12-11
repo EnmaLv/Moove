@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../model/bus_vehicle_model.dart';
 import '../model/bus_model.dart';
 import '../model/bus_fuel_type_model.dart';
+import 'common/bus_form_sheet_shell.dart';
 
 class VehicleFormSheet extends StatefulWidget {
   final BusVehiculo? vehiculo;
@@ -40,8 +41,15 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
   BusTipoCombustible? _combustibleSel;
   int? _sedeSelId;
   String? _estadoSel;
+  bool _submitted = false;
 
   bool get _esEditar => widget.vehiculo != null;
+
+  static const Set<String> _validEstados = {
+    'disponible',
+    'en_ruta',
+    'mantenimiento',
+  };
 
   @override
   void initState() {
@@ -74,14 +82,50 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
       _combustibleSel = widget.combustibles
           .where((c) => c.id == v!.tipoCombustibleId)
           .firstOrNull;
-      _sedeSelId = v!.sedeId;
-      _estadoSel = v.estado;
+      final sedeIds = widget.sedes.map((s) => _parseId(s['id'])).whereType<int>();
+      _sedeSelId = sedeIds.contains(v!.sedeId) ? v.sedeId : null;
+      _estadoSel = _validEstados.contains(v.estado) ? v.estado : null;
     } else {
       _estadoSel = 'disponible';
       if (widget.sedes.isNotEmpty) {
-        _sedeSelId = widget.sedes.first['id'] as int;
+        _sedeSelId = _parseId(widget.sedes.first['id']);
       }
     }
+  }
+
+  static int? _parseId(dynamic raw) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw?.toString() ?? '');
+  }
+
+  static int? _tryInt(String? val) => int.tryParse(val?.trim() ?? '');
+
+  static double? _tryDouble(String? val) =>
+      double.tryParse((val?.trim() ?? '').replaceAll(',', '.'));
+
+  String? _validateRequired(String? val) =>
+      (val == null || val.trim().isEmpty) ? 'Requerido' : null;
+
+  String? _validatePositiveInt(String? val, {int min = 1, int? max}) {
+    final trimmed = val?.trim() ?? '';
+    if (trimmed.isEmpty) return 'Requerido';
+    final parsed = int.tryParse(trimmed);
+    if (parsed == null) return 'Número inválido';
+    if (parsed < min) return 'Mínimo $min';
+    if (max != null && parsed > max) return 'Máximo $max';
+    return null;
+  }
+
+  String? _validateDouble(String? val, {double min = 0, bool strictlyPositive = false}) {
+    final trimmed = val?.trim() ?? '';
+    if (trimmed.isEmpty) return 'Requerido';
+    final parsed = _tryDouble(trimmed);
+    if (parsed == null) return 'Número inválido';
+    if (strictlyPositive ? parsed <= min : parsed < min) {
+      return strictlyPositive ? 'Debe ser > $min' : 'Mínimo $min';
+    }
+    return null;
   }
 
   @override
@@ -100,31 +144,49 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
   }
 
   void _submit() {
+    if (_submitted) return;
     if (!_formKey.currentState!.validate() ||
         _modeloSel == null ||
         _combustibleSel == null ||
-        _sedeSelId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Por favor, rellene todos los campos obligatorios.'),
-        ),
-      );
+        _sedeSelId == null ||
+        _estadoSel == null) {
       return;
     }
 
+    final anio = _tryInt(_anioCtrl.text);
+    final peso = _tryInt(_pesoCtrl.text);
+    final pasajeros = _tryInt(_pasajerosCtrl.text);
+    final bocas = _tryInt(_bocasCtrl.text);
+    final tanque = _tryDouble(_tanqueCtrl.text);
+    final consumo = _tryDouble(_consumoCtrl.text);
+    final km = _tryDouble(_kmCtrl.text);
+    final kmMaint = _tryDouble(_kmMaintCtrl.text);
+
+    if (anio == null ||
+        peso == null ||
+        pasajeros == null ||
+        bocas == null ||
+        tanque == null ||
+        consumo == null ||
+        km == null ||
+        kmMaint == null) {
+      return;
+    }
+
+    _submitted = true;
     Navigator.pop(context, {
       'placa': _placaCtrl.text.trim().toUpperCase(),
       'modelo_id': _modeloSel!.id,
-      'anio': int.parse(_anioCtrl.text),
+      'anio': anio,
       'color': _colorCtrl.text.trim(),
-      'peso': int.parse(_pesoCtrl.text),
-      'cantidad_pasajeros': int.parse(_pasajerosCtrl.text),
+      'peso': peso,
+      'cantidad_pasajeros': pasajeros,
       'tipo_combustible_id': _combustibleSel!.id,
-      'cantidad_cilindros': int.parse(_bocasCtrl.text),
-      'capacidad_tanque_litros': double.parse(_tanqueCtrl.text),
-      'consumo_litros_km': double.parse(_consumoCtrl.text),
-      'km_actual': double.parse(_kmCtrl.text),
-      'km_proximo_mantenimiento': double.parse(_kmMaintCtrl.text),
+      'cantidad_cilindros': bocas,
+      'capacidad_tanque_litros': tanque,
+      'consumo_litros_km': consumo,
+      'km_actual': km,
+      'km_proximo_mantenimiento': kmMaint,
       'sede_id': _sedeSelId,
       'estado': _estadoSel,
     });
@@ -145,42 +207,14 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sheetBg = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
-
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.85,
-      ),
-      padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + bottom),
-      decoration: BoxDecoration(
-        color: sheetBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                child: Column(
-                  children: [
+    return BusFormSheetShell(
+      formKey: _formKey,
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      submitLabel: _esEditar ? 'Guardar cambios' : 'Registrar vehículo',
+      isSubmitting: _submitted,
+      onSubmit: _submit,
+      child: Column(
+        children: [
                     _buildSectionTitle('Identificación Básica'),
                     Row(
                       children: [
@@ -192,8 +226,7 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                               'Placa / Patente',
                               Icons.badge_outlined,
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: _validateRequired,
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -205,8 +238,11 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                               'Año',
                               Icons.calendar_today_outlined,
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: (val) => _validatePositiveInt(
+                              val,
+                              min: 1950,
+                              max: DateTime.now().year + 2,
+                            ),
                           ),
                         ),
                       ],
@@ -221,8 +257,7 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                               'Color',
                               Icons.color_lens_outlined,
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: _validateRequired,
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -234,16 +269,15 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                               'Pasajeros',
                               Icons.groups_outlined,
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: (val) => _validatePositiveInt(val, min: 1),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<BusModelo>(
-                      initialValue:
-                          _modeloSel,
+                      initialValue: _modeloSel,
+                      isExpanded: true,
                       hint: const Text('Seleccione Modelo'),
                       decoration: _deco(
                         'Modelo de Vehículo',
@@ -253,10 +287,15 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                           .map(
                             (m) => DropdownMenuItem(
                               value: m,
-                              child: Text('${m.marcaNombre} ${m.nombre}'),
+                              child: Text(
+                                '${m.marcaNombre} ${m.nombre}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           )
                           .toList(),
+                      validator: (m) =>
+                          m == null ? 'Seleccione un modelo' : null,
                       onChanged: (m) => setState(() => _modeloSel = m),
                     ),
 
@@ -264,6 +303,7 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                     _buildSectionTitle('Combustible y Rendimiento'),
                     DropdownButtonFormField<BusTipoCombustible>(
                       initialValue: _combustibleSel,
+                      isExpanded: true,
                       hint: const Text('Tipo de Combustible'),
                       decoration: _deco(
                         'Combustible',
@@ -273,10 +313,15 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                           .map(
                             (c) => DropdownMenuItem(
                               value: c,
-                              child: Text(c.nombre),
+                              child: Text(
+                                c.nombre,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           )
                           .toList(),
+                      validator: (c) =>
+                          c == null ? 'Seleccione un combustible' : null,
                       onChanged: (c) => setState(() => _combustibleSel = c),
                     ),
                     const SizedBox(height: 12),
@@ -286,26 +331,30 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                         Expanded(
                           child: TextFormField(
                             controller: _tanqueCtrl,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             decoration: _deco(
                               'Capacidad (Lts)',
                               Icons.opacity_outlined,
                             ),
                             validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                                _validateDouble(val, strictlyPositive: true),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: TextFormField(
                             controller: _consumoCtrl,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             decoration: _deco(
                               'Consumo (L/Km)',
                               Icons.speed_outlined,
                             ),
                             validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                                _validateDouble(val, strictlyPositive: true),
                           ),
                         ),
                       ],
@@ -319,8 +368,7 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                             controller: _pesoCtrl,
                             keyboardType: TextInputType.number,
                             decoration: _deco('Peso del Vehiculo', Icons.scale),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: (val) => _validatePositiveInt(val, min: 1),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -332,8 +380,7 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                               'Cilindros',
                               Icons.engineering_outlined,
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: (val) => _validatePositiveInt(val, min: 1),
                           ),
                         ),
                       ],
@@ -346,23 +393,25 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                         Expanded(
                           child: TextFormField(
                             controller: _kmCtrl,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             decoration: _deco('KM Actual', Icons.timeline),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: (val) => _validateDouble(val, min: 0),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: TextFormField(
                             controller: _kmMaintCtrl,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             decoration: _deco(
                               'Próx. Manto (KM)',
                               Icons.build_circle_outlined,
                             ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                            validator: (val) => _validateDouble(val, min: 0),
                           ),
                         ),
                       ],
@@ -371,20 +420,32 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
 
                     DropdownButtonFormField<int>(
                       initialValue: _sedeSelId,
+                      isExpanded: true,
+                      hint: const Text('Seleccione Sede'),
                       decoration: _deco('Sede', Icons.business_outlined),
                       items: widget.sedes
-                          .map(
-                            (s) => DropdownMenuItem(
-                              value: s['id'] as int,
-                              child: Text(s['nombre'] as String),
-                            ),
-                          )
+                          .map((s) {
+                            final id = _parseId(s['id']);
+                            if (id == null) return null;
+                            return DropdownMenuItem(
+                              value: id,
+                              child: Text(
+                                (s['nombre'] ?? '').toString(),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          })
+                          .whereType<DropdownMenuItem<int>>()
                           .toList(),
+                      validator: (id) =>
+                          id == null ? 'Seleccione una sede' : null,
                       onChanged: (id) => setState(() => _sedeSelId = id),
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       initialValue: _estadoSel,
+                      isExpanded: true,
+                      hint: const Text('Seleccione Estado'),
                       decoration: _deco(
                         'Estado Inicial',
                         Icons.traffic_outlined,
@@ -403,56 +464,11 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                           child: Text('Mantenimiento'),
                         ),
                       ],
+                      validator: (est) =>
+                          est == null ? 'Seleccione un estado' : null,
                       onChanged: (est) => setState(() => _estadoSel = est),
                     ),
-                    const SizedBox(height: 24),
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            child: const Text('Cancelar'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          flex: 2,
-                          child: ElevatedButton(
-                            onPressed: _submit,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _red,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            child: Text(
-                              _esEditar
-                                  ? 'Guardar cambios'
-                                  : 'Registrar vehículo',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

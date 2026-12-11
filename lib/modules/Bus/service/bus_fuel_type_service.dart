@@ -1,14 +1,19 @@
+import 'package:flutter/foundation.dart';
 import '../model/bus_fuel_type_model.dart';
 import '../../../services/api_service.dart';
 
 class BusTipoCombustibleService {
   static const _base = '/combustibles';
+  static final ValueNotifier<int> changed = ValueNotifier<int>(0);
+
+  static void notifyChanged() => changed.value++;
 
   static Future<List<BusTipoCombustible>> getAll() async {
     final res = await ApiService.get(_base);
-    if (res['success'] == true) {
+    if (res['success'] == true && res['data'] is List) {
       return (res['data'] as List)
-          .map((j) => BusTipoCombustible.fromJson(Map<String, dynamic>.from(j as Map)))
+          .whereType<Map>()
+          .map((j) => BusTipoCombustible.fromJson(Map<String, dynamic>.from(j)))
           .toList();
     }
     throw Exception(res['message'] ?? 'Error al cargar combustibles.');

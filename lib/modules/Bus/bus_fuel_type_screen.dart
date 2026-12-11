@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'service/bus_fuel_type_service.dart';
 import 'model/bus_fuel_type_model.dart';
-import 'widgets/bus_fuel_type_stats_bar.dart';
+import 'utils/json_parse.dart';
+import 'widgets/common/bus_catalog_scaffold.dart';
+import 'widgets/common/bus_stats_bar.dart';
 import 'widgets/bus_fuel_type_card.dart';
 import 'widgets/bus_fuel_type_formsheet.dart';
-import 'package:moove/services/catalog_signal.dart';
 
 class BusFuelTypeScreen extends StatefulWidget {
   const BusFuelTypeScreen({super.key});
@@ -19,6 +20,8 @@ class _BusFuelTypeScreenState extends State<BusFuelTypeScreen> {
   List<BusTipoCombustible> _combustibles = [];
   List<BusTipoCombustible> _filtrados = [];
   bool _cargando = true;
+  bool _mutando = false;
+  int _loadSeq = 0;
   String? _error;
   final _searchCtrl = TextEditingController();
 
@@ -27,96 +30,118 @@ class _BusFuelTypeScreenState extends State<BusFuelTypeScreen> {
     super.initState();
     _cargar();
     _searchCtrl.addListener(_filtrar);
-    CatalogSignal.notifier.addListener(_onCatalogChanged);
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
-    CatalogSignal.notifier.removeListener(_onCatalogChanged);
     super.dispose();
-  }
-
-  void _onCatalogChanged() {
-    if (mounted) {
-      _cargar(); 
-    }
   }
 
   Future<void> _cargar() async {
     if (!mounted) return;
-    setState(() { _cargando = true; _error = null; });
+    final seq = ++_loadSeq;
+    setState(() {
+      _cargando = true;
+      _error = null;
+    });
     try {
       final data = await BusTipoCombustibleService.getAll();
-      
-      // Guardián: Si la pantalla se cerró mientras cargaba la API
-      if (!mounted) return;
-      setState(() { _combustibles = data; _filtrados = data; });
+
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _combustibles = data;
+      });
+      _filtrar();
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
+      if (!mounted || seq != _loadSeq) return;
+      setState(() => _error = JsonParse.formatError(e));
     } finally {
-      if (!mounted) return;
-      setState(() => _cargando = false);
+      if (mounted && seq == _loadSeq) {
+        setState(() => _cargando = false);
+      }
     }
   }
 
   void _filtrar() {
-    final q = _searchCtrl.text.toLowerCase();
+    final q = _searchCtrl.text.trim().toLowerCase();
     setState(() {
-      _filtrados = _combustibles.where((c) => c.nombre.toLowerCase().contains(q)).toList();
+      _filtrados = q.isEmpty
+          ? List<BusTipoCombustible>.from(_combustibles)
+          : _combustibles
+                .where((c) => c.nombre.toLowerCase().contains(q))
+                .toList();
     });
   }
 
   Future<void> _crearOEditar({BusTipoCombustible? combustible}) async {
+    if (_mutando) return;
     final result = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => FuelTypeFormSheet(combustible: combustible),
     );
-    // Guardián: Por si el modal se cierra y destruimos la pantalla al mismo tiempo
     if (result == null || !mounted) return;
 
     final nombre = result['nombre']!;
     final descripcion = result['descripcion']!;
 
+    setState(() => _mutando = true);
     try {
       if (combustible == null) {
-        final nuevo = await BusTipoCombustibleService.create(nombre, descripcion);
-        if (!mounted) return; // Guardián post-API
-        setState(() { _combustibles.add(nuevo); _filtrar(); });
-        CatalogSignal.notifyChange();
+        final nuevo = await BusTipoCombustibleService.create(
+          nombre,
+          descripcion,
+        );
+        if (!mounted) return;
+        setState(() {
+          _combustibles.add(nuevo);
+        });
+        _filtrar();
+        BusTipoCombustibleService.notifyChanged();
         _snack('Tipo de combustible "${nuevo.nombre}" creado.', success: true);
       } else {
-        final actualizado = await BusTipoCombustibleService.update(combustible.id, nombre, descripcion);
-        if (!mounted) return; // Guardián post-API
+        final actualizado = await BusTipoCombustibleService.update(
+          combustible.id,
+          nombre,
+          descripcion,
+        );
+        if (!mounted) return;
         setState(() {
           final i = _combustibles.indexWhere((c) => c.id == combustible.id);
           if (i != -1) _combustibles[i] = actualizado;
-          _filtrar();
         });
-        CatalogSignal.notifyChange();
+        _filtrar();
+        BusTipoCombustibleService.notifyChanged();
         _snack('Combustible actualizado.', success: true);
       }
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
   Future<void> _toggle(BusTipoCombustible combustible) async {
+    if (_mutando) return;
+    setState(() => _mutando = true);
     try {
       await BusTipoCombustibleService.toggle(combustible.id);
-      if (!mounted) return; // Guardián post-API
+      if (!mounted) return;
       setState(() {
         final i = _combustibles.indexWhere((c) => c.id == combustible.id);
-        if (i != -1) _combustibles[i] = combustible.copyWith(estado: !combustible.estado);
-        _filtrar();
+        if (i != -1) {
+          _combustibles[i] = combustible.copyWith(estado: !combustible.estado);
+        }
       });
-      CatalogSignal.notifyChange();
+      _filtrar();
+      BusTipoCombustibleService.notifyChanged();
       HapticFeedback.lightImpact();
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
@@ -134,88 +159,46 @@ class _BusFuelTypeScreenState extends State<BusFuelTypeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF121212) : const Color(0xFFF5F5F5);
+    final activos = _combustibles.where((c) => c.estado).length;
+    final inactivos = _combustibles.length - activos;
 
-    return Scaffold(
-      backgroundColor: bg,
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_bus_fuel',
-        onPressed: () => _crearOEditar(),
-        backgroundColor: _red,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Nuevo Combustible', style: TextStyle(fontWeight: FontWeight.w700)),
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: _red,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: TextField(
-              controller: _searchCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Buscar combustible...',
-                hintStyle: const TextStyle(color: Colors.white60),
-                prefixIcon: const Icon(Icons.search, color: Colors.white70),
-                filled: true,
-                fillColor: Colors.white.withValues(alpha: 0.15),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-            ),
-          ),
-          FuelTypeStatsBar(combustibles: _combustibles),
-          Expanded(child: _buildBody(isDark)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBody(bool isDark) {
-    if (_cargando) return const Center(child: CircularProgressIndicator());
-
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey),
-            const SizedBox(height: 12),
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            TextButton.icon(onPressed: _cargar, icon: const Icon(Icons.refresh), label: const Text('Reintentar')),
-          ],
+    return BusCatalogScaffold<BusTipoCombustible>(
+      searchController: _searchCtrl,
+      searchHint: 'Buscar combustible...',
+      stats: [
+        BusStatItem(
+          label: 'Total',
+          value: _combustibles.length,
+          color: const Color(0xFF1565C0),
         ),
-      );
-    }
-
-    if (_filtrados.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.local_gas_station_outlined, size: 48, color: Colors.grey[400]),
-            const SizedBox(height: 12),
-            Text(_searchCtrl.text.isEmpty ? 'No hay combustibles registrados.' : 'Sin resultados para "${_searchCtrl.text}".', style: TextStyle(color: Colors.grey[500])),
-          ],
+        BusStatItem(
+          label: 'Activos',
+          value: activos,
+          color: const Color(0xFF2E7D32),
         ),
-      );
-    }
-
-    return RefreshIndicator(
+        BusStatItem(
+          label: 'Inactivos',
+          value: inactivos,
+          color: const Color(0xFF757575),
+        ),
+      ],
+      isLoading: _cargando,
+      error: _error,
+      onRetry: _cargar,
       onRefresh: _cargar,
-      color: _red,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-        itemCount: _filtrados.length,
-        itemBuilder: (_, i) => FuelTypeCard(
-          combustible: _filtrados[i],
-          isDark: isDark,
-          onEdit: () => _crearOEditar(combustible: _filtrados[i]),
-          onToggle: () => _toggle(_filtrados[i]),
-        ),
+      items: _filtrados,
+      emptyIcon: Icons.local_gas_station_outlined,
+      emptyMessage: _searchCtrl.text.trim().isEmpty
+          ? 'No hay combustibles registrados.'
+          : 'Sin resultados para "${_searchCtrl.text}".',
+      fabHeroTag: 'fab_bus_fuel',
+      fabLabel: 'Nuevo Combustible',
+      onCreate: _mutando ? null : () => _crearOEditar(),
+      itemBuilder: (_, combustible, isDark) => FuelTypeCard(
+        combustible: combustible,
+        isDark: isDark,
+        onEdit: () => _crearOEditar(combustible: combustible),
+        onToggle: () => _toggle(combustible),
       ),
     );
   }

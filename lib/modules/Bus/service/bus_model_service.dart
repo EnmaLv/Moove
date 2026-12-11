@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../model/bus_brand_model.dart';
 import '../model/bus_model.dart';
 import '../../../services/api_service.dart';
@@ -5,28 +6,30 @@ import '../../../services/api_service.dart';
 class BusModeloService {
   static const _base = '/modelos';
   static const _marcas = '/marcas';
+  static final ValueNotifier<int> changed = ValueNotifier<int>(0);
+
+  static void notifyChanged() => changed.value++;
 
   static Future<List<BusModelo>> getAll() async {
     final res = await ApiService.get(_base);
-    if (res['success'] == true && res['data'] != null) {
-      // Forzamos a que sea una List<dynamic> explícita para que Dart Web no se pierda
+    if (res['success'] == true && res['data'] is List) {
       final List<dynamic> data = res['data'] as List<dynamic>;
-      return data.map((j) {
-        final Map<String, dynamic> json = Map<String, dynamic>.from(j as Map);
-        return BusModelo.fromJson(json);
-      }).toList();
+      return data
+          .whereType<Map>()
+          .map((j) => BusModelo.fromJson(Map<String, dynamic>.from(j)))
+          .toList();
     }
     throw Exception(res['message'] ?? 'Error al cargar modelos.');
   }
 
   static Future<List<BusMarca>> getMarcas() async {
     final res = await ApiService.get('$_marcas?estado=1');
-    if (res['success'] == true && res['data'] != null) {
+    if (res['success'] == true && res['data'] is List) {
       final List<dynamic> data = res['data'] as List<dynamic>;
-      return data.map((j) {
-        final Map<String, dynamic> json = Map<String, dynamic>.from(j as Map);
-        return BusMarca.fromJson(json);
-      }).toList();
+      return data
+          .whereType<Map>()
+          .map((j) => BusMarca.fromJson(Map<String, dynamic>.from(j)))
+          .toList();
     }
     throw Exception(res['message'] ?? 'Error al cargar marcas.');
   }

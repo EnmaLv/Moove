@@ -2,14 +2,7 @@ import 'package:flutter/material.dart';
 import '../../widgets/app_bar.dart';
 import 'model/bus_viaje_model.dart';
 import 'service/bus_viaje_service.dart';
-
-const _viajeItems = [
-  NavItem(
-    label: 'Cartelera',
-    icon: Icons.alt_route_outlined,
-    activeIcon: Icons.alt_route,
-  ),
-];
+import 'utils/json_parse.dart';
 
 class BusViajeScreen extends StatefulWidget {
   final AppThemeProvider themeProvider;
@@ -22,8 +15,8 @@ class BusViajeScreen extends StatefulWidget {
 class _BusViajeScreenState extends State<BusViajeScreen>
     with SingleTickerProviderStateMixin {
   static const _red = Color(0xFFB71C1C);
-  int _currentIndex = 0;
-  List<BusViaje> _viajes = [];
+  List<BusViaje> _enCurso = const [];
+  List<BusViaje> _programados = const [];
   bool _cargando = true;
   String? _error;
   late TabController _tabController;
@@ -51,13 +44,17 @@ class _BusViajeScreenState extends State<BusViajeScreen>
     try {
       final data = await BusViajeService.getViajesHoy();
       if (!mounted) return;
-      setState(() => _viajes = data);
+      setState(() {
+        _enCurso = data.where((v) => v.enCurso).toList();
+        _programados = data.where((v) => v.programado).toList();
+      });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = JsonParse.formatError(e));
     } finally {
-      if (!mounted) return;
-      setState(() => _cargando = false);
+      if (mounted) {
+        setState(() => _cargando = false);
+      }
     }
   }
 
@@ -65,9 +62,6 @@ class _BusViajeScreenState extends State<BusViajeScreen>
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF121212) : const Color(0xFFF5F5F5);
-
-    final enCurso = _viajes.where((v) => v.enCurso).toList();
-    final programados = _viajes.where((v) => v.programado).toList();
 
     return Scaffold(
       backgroundColor: bg,
@@ -88,8 +82,8 @@ class _BusViajeScreenState extends State<BusViajeScreen>
           unselectedLabelColor: Colors.white70,
           labelColor: Colors.white,
           tabs: [
-            Tab(text: 'En Curso (${enCurso.length})'),
-            Tab(text: 'Programados (${programados.length})'),
+            Tab(text: 'En Curso (${_enCurso.length})'),
+            Tab(text: 'Programados (${_programados.length})'),
           ],
         ),
       ),
@@ -97,22 +91,25 @@ class _BusViajeScreenState extends State<BusViajeScreen>
           ? const Center(child: CircularProgressIndicator(color: _red))
           : _error != null
           ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-                  const SizedBox(height: 12),
-                  Text(_error!),
-                  const SizedBox(height: 12),
-                  ElevatedButton(
-                    onPressed: _cargar,
-                    style: ElevatedButton.styleFrom(backgroundColor: _red),
-                    child: const Text(
-                      'Reintentar',
-                      style: TextStyle(color: Colors.white),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline, size: 48, color: Colors.grey),
+                    const SizedBox(height: 12),
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    ElevatedButton(
+                      onPressed: _cargar,
+                      style: ElevatedButton.styleFrom(backgroundColor: _red),
+                      child: const Text(
+                        'Reintentar',
+                        style: TextStyle(color: Colors.white),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             )
           : RefreshIndicator(
@@ -121,17 +118,11 @@ class _BusViajeScreenState extends State<BusViajeScreen>
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  _buildLista(enCurso, isDark, esEnCurso: true),
-                  _buildLista(programados, isDark, esEnCurso: false),
+                  _buildLista(_enCurso, isDark, esEnCurso: true),
+                  _buildLista(_programados, isDark, esEnCurso: false),
                 ],
               ),
             ),
-      bottomNavigationBar: AppBottomNav(
-        items: _viajeItems,
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        themeProvider: widget.themeProvider,
-      ),
     );
   }
 
@@ -220,12 +211,15 @@ class _BusViajeScreenState extends State<BusViajeScreen>
               children: [
                 const Icon(Icons.directions_bus, size: 18, color: Colors.grey),
                 const SizedBox(width: 6),
-                Text(
-                  'Vehículo: ${viaje.vehiculoPlaca ?? 'S/N'}',
-                  style: const TextStyle(fontSize: 13),
+                Expanded(
+                  child: Text(
+                    'Vehículo: ${viaje.vehiculoPlaca ?? 'S/N'}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  ),
                 ),
-                const Spacer(),
                 if (viaje.turno != null) ...[
+                  const SizedBox(width: 8),
                   const Icon(Icons.schedule, size: 18, color: Colors.grey),
                   const SizedBox(width: 4),
                   Text(
@@ -240,9 +234,12 @@ class _BusViajeScreenState extends State<BusViajeScreen>
               children: [
                 const Icon(Icons.person, size: 18, color: Colors.grey),
                 const SizedBox(width: 6),
-                Text(
-                  'Conductor: ${viaje.conductorNombre ?? 'Sin asignar'}',
-                  style: const TextStyle(fontSize: 13),
+                Expanded(
+                  child: Text(
+                    'Conductor: ${viaje.conductorNombre ?? 'Sin asignar'}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  ),
                 ),
               ],
             ),

@@ -2,29 +2,32 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:moove/services/sync_service.dart';
 
-import '../../modules/Map/models/bus_model.dart';
 import '../../services/api_service.dart';
+import '../../widgets/app_bar.dart';
+import '../../widgets/bus_info_card.dart';
+import '../../widgets/start_route_button.dart';
+import '../../widgets/top_overlay.dart';
+import '../Bus/bus_asistencia_screen.dart';
 import '../Bus/bus_catalogo_screen.dart';
 import '../Bus/bus_viaje_screen.dart';
-import '../Bus/service/asistencia_pasajero_service.dart';
 import '../auth/login.dart';
-import '../../widgets/app_bar.dart';
-import '../../widgets/top_overlay.dart';
-import '../../widgets/start_route_button.dart';
+import 'controllers/proximity_attendance_controller.dart';
+import 'controllers/route_session_controller.dart';
+import 'models/bus_model.dart';
+import 'models/parada_mapa.dart';
+import 'services/asistencia_service.dart';
+import 'services/heading_helper.dart';
 import 'services/osrm_streets.dart';
 import 'services/tracking_service.dart';
-import 'services/heading_helper.dart';
 import 'widgets/bus_marker_icon.dart';
+import 'widgets/cancel_trip_dialog.dart';
 import 'widgets/mi_bus_marker_layer.dart';
-import 'services/asistencia_service.dart';
-import '../../services/notificaciones_service.dart';
-import '../Bus/bus_asistencia_screen.dart';
 
 class MoviMap extends StatefulWidget {
   final Map<String, dynamic> usuario;
@@ -44,54 +47,73 @@ class MoviMap extends StatefulWidget {
 
 class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
   static const _red = Color(0xFFB71C1C);
-  num _kmInicio = 0;
-  bool _dialogoFinalizarAbierto = false;
-
-  final AsistenciaService _asistenciaService = AsistenciaService();
-  StreamSubscription<Position>? _asistenciaPositionStream;
-  bool _dialogoAsistenciaAbierto = false;
+  static const double _velocidadMinimaParaRotar = 0.6;
+  static const Duration _timeoutSenal = Duration(seconds: 20);
+  static const MethodChannel _appLifecycleChannel = MethodChannel(
+    'com.uptp.moove/app_lifecycle',
+  );
 
   int _currentIndex = 0;
+  bool _dialogoFinalizarAbierto = false;
+  bool _mapaListo = false;
+  bool _mapReady = false;
+
   final MapController _mapController = MapController();
   final TrackingService _trackingService = TrackingService();
+  final RouteSessionController _routeController = RouteSessionController();
+  late final ProximityAttendanceController _attendanceController;
 
+  StreamSubscription<String>? _sessionExpiredSubscription;
   StreamSubscription<QuerySnapshot>? _firestoreSubscription;
   Map<String, BusEnMapa> _busesActivosFirebase = {};
+  List<ParadaMapa> _todasParadas = [];
 
-  bool _mapaListo = false;
-  List<Marker> _markers = [];
-  List<Polyline> _polylines = [];
-
-  bool _trackingActivo = false;
-  bool _cargandoRuta = false;
-  String? _viajeIdActivo;
   LatLng? _miUbicacion;
-  static const double _velocidadMinimaParaRotar = 0.6;
+  LatLng _centroInicial = const LatLng(9.546987, -69.192543);
+  Timer? _watchdogSenal;
+
   final ValueNotifier<MiBusEstado> _miBusNotifier = ValueNotifier(
     const MiBusEstado(),
   );
-  Timer? _watchdogSenal;
-  static const _timeoutSenal = Duration(seconds: 20);
-
-  LatLng _centroInicial = const LatLng(9.546987, -69.192543);
-
-  List<Map<String, dynamic>> _paradasRuta = [];
-  LatLng? _destinoFinalReal;
-
-  int _indicePuntoActual = 0;
-  int _indiceParadaObjetivo = 0;
-  static const double _radioCheckpoint = 20.0;
-  List<LatLng> _rutaCalles = [];
-
-  List<Map<String, dynamic>> _todasParadas = [];
-  LatLng? _miUbicacionActual;
-
-  static const _radioLlegada = 50.0;
+  final ValueNotifier<List<Marker>> _markersNotifier = ValueNotifier(const []);
+  final ValueNotifier<List<Polyline>> _polylinesNotifier = ValueNotifier(
+    const [],
+  );
+  final ValueNotifier<LatLng?> _miUbicacionNotifier = ValueNotifier(null);
+  final ValueNotifier<int> _busesActivosCountNotifier = ValueNotifier(0);
+  final ValueNotifier<bool> _cargandoRutaNotifier = ValueNotifier(false);
+  final ValueNotifier<bool> _trackingActivoNotifier = ValueNotifier(false);
+  final ValueNotifier<bool> _seguirBusNotifier = ValueNotifier(true);
+  final ValueNotifier<BusEnMapa?> _busSeleccionadoNotifier = ValueNotifier(
+    null,
+  );
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    _routeController.addListener(_onRouteControllerChanged);
+    _attendanceController = ProximityAttendanceController(
+      getBusesActivos: () => _busesActivosFirebase,
+      getViajeIdActivo: () => _routeController.viajeIdActivo,
+      isScreenCurrent: () =>
+          mounted && (ModalRoute.of(context)?.isCurrent ?? false),
+      onUserLocationUpdated: (pos) {
+        if (mounted) _miUbicacionNotifier.value = pos;
+      },
+      onSelectMultipleBuses: _mostrarSelectorBusCercano,
+    );
+
+    _sessionExpiredSubscription = ApiService.onSessionExpired.listen((_) {
+      _watchdogSenal?.cancel();
+      _firestoreSubscription?.cancel();
+      _attendanceController.pausar();
+      _routeController.reset();
+      _miBusNotifier.value = const MiBusEstado();
+      _trackingService.detenerSoloLocal();
+    });
+
     _inicializarPantalla();
     _escucharBusesEnTiempoRealFirestore();
   }
@@ -99,63 +121,110 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _sessionExpiredSubscription?.cancel();
     _firestoreSubscription?.cancel();
-    _trackingService.detenerTracking(_viajeIdActivo);
     _watchdogSenal?.cancel();
+    _trackingService.detenerTracking(_routeController.viajeIdActivo);
+    _routeController.removeListener(_onRouteControllerChanged);
+    _routeController.dispose();
+    _attendanceController.dispose();
     _miBusNotifier.dispose();
+    _markersNotifier.dispose();
+    _polylinesNotifier.dispose();
+    _miUbicacionNotifier.dispose();
+    _busesActivosCountNotifier.dispose();
+    _cargandoRutaNotifier.dispose();
+    _trackingActivoNotifier.dispose();
+    _seguirBusNotifier.dispose();
+    _busSeleccionadoNotifier.dispose();
     _mapController.dispose();
-    _asistenciaPositionStream?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.detached) {
-      if (_trackingActivo && _viajeIdActivo != null) {
-        _trackingService.detenerTracking(_viajeIdActivo);
+      final viajeId = _routeController.viajeIdActivo;
+      if (_routeController.trackingActivo && viajeId != null) {
+        _routeController.reset();
+        _trackingService.detenerSoloLocal();
       }
     }
+  }
+
+  void _onRouteControllerChanged() {
+    if (!mounted) return;
+    _trackingActivoNotifier.value = _routeController.trackingActivo;
+    _polylinesNotifier.value = _routeController.construirPolylines(_red);
+    _actualizarConteoBuses();
   }
 
   void _escucharBusesEnTiempoRealFirestore() {
     _firestoreSubscription = FirebaseFirestore.instance
         .collection('buses_activos')
         .snapshots()
-        .listen((snapshot) {
-          if (!mounted) return;
+        .listen(
+          (snapshot) {
+            if (!mounted) return;
 
-          final Map<String, BusEnMapa> busesCargados = {};
-          final ahora = DateTime.now();
+            final Map<String, BusEnMapa> busesCargados = {};
+            final ahora = DateTime.now();
 
-          for (var doc in snapshot.docs) {
-            final data = doc.data();
+            for (final doc in snapshot.docs) {
+              try {
+                final data = doc.data();
+                final Timestamp? ultimaAct =
+                    data['ultima_actualizacion'] as Timestamp?;
+                if (ultimaAct == null) continue;
+                if (ahora.difference(ultimaAct.toDate()).inMinutes > 3) {
+                  continue;
+                }
+                final bus = BusEnMapa.tryFromFirestore(doc.id, data);
+                if (bus != null) {
+                  busesCargados[doc.id] = bus;
+                }
+              } catch (e) {
+                debugPrint('Documento bus inválido (${doc.id}): $e');
+              }
+            }
 
-            final Timestamp? ultimaAct =
-                data['ultima_actualizacion'] as Timestamp?;
-            if (ultimaAct == null) continue;
-            final diferencia = ahora.difference(ultimaAct.toDate()).inMinutes;
-            if (diferencia > 3) continue;
-
-            busesCargados[doc.id] = BusEnMapa.fromFirestore(doc.id, data);
-          }
-
-          setState(() {
             _busesActivosFirebase = busesCargados;
-          });
-          _actualizarElementosVisualesDelMapa();
-        });
+            final seleccionado = _busSeleccionadoNotifier.value;
+            if (seleccionado != null) {
+              _busSeleccionadoNotifier.value = busesCargados[seleccionado.id];
+            }
+            _actualizarConteoBuses();
+            _actualizarMarcadoresMapa();
+          },
+          onError: (Object error) {
+            debugPrint('Error en listener Firestore buses_activos: $error');
+          },
+        );
   }
 
   Future<void> _inicializarPantalla() async {
-    await _obtenerUbicacionInicialUsuario();
-    await _cargarTodasLasParadas();
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && !last.isMocked && mounted) {
+        final pos = LatLng(last.latitude, last.longitude);
+        _centroInicial = pos;
+        _miUbicacion = pos;
+        _miUbicacionNotifier.value = pos;
+      }
+    } catch (_) {}
 
+    if (!mounted) return;
+    setState(() {
+      _mapaListo = true;
+    });
+
+    _attendanceController.iniciar();
+    await Future.wait([
+      _obtenerUbicacionInicialUsuario(),
+      _cargarTodasLasParadas(),
+    ]);
     if (mounted) {
-      setState(() {
-        _mapaListo = true;
-      });
       await _verificarYRestaurarViajeActivo();
-      _iniciarMonitoreoAsistencia();
     }
   }
 
@@ -164,10 +233,14 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
       final response = await ApiService.get('/paradas');
       final data = response['data'] as List<dynamic>? ?? [];
       if (!mounted) return;
-      setState(() {
-        _todasParadas = data.cast<Map<String, dynamic>>();
-      });
-      _actualizarElementosVisualesDelMapa();
+
+      final parsed = <ParadaMapa>[];
+      for (final item in data) {
+        final p = ParadaMapa.tryParse(item);
+        if (p != null) parsed.add(p);
+      }
+      _todasParadas = parsed;
+      _actualizarMarcadoresMapa();
     } catch (e) {
       debugPrint('Error cargando paradas: $e');
     }
@@ -176,9 +249,10 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
   Future<void> _verificarYRestaurarViajeActivo() async {
     try {
       final responseActive = await ApiService.get('/mi-viaje-activo');
-      if (responseActive['data'] != null) {
-        final viajeData = responseActive['data'];
-        final String estadoActual = viajeData['estado'] ?? '';
+      if (responseActive['data'] != null &&
+          responseActive['data'] is Map<String, dynamic>) {
+        final viajeData = responseActive['data'] as Map<String, dynamic>;
+        final String estadoActual = viajeData['estado']?.toString() ?? '';
 
         if (estadoActual == 'en_curso') {
           debugPrint("Viaje 'en_curso' detectado. Restaurando ruta...");
@@ -186,90 +260,14 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
         }
       }
     } catch (e) {
-      debugPrint("Error al verificar viaje activo: $e");
+      debugPrint('Error al verificar viaje activo: $e');
     }
   }
 
-  void _iniciarMonitoreoAsistencia() {
-    const locationSettings = LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 3,
-    );
-
-    _asistenciaPositionStream?.cancel();
-    _asistenciaPositionStream = Geolocator.getPositionStream(
-      locationSettings: locationSettings,
-    ).listen(_chequearProximidadBus);
-  }
-
-  void _chequearProximidadBus(Position pos) async {
-    if (!mounted) return;
-
-    final miPos = LatLng(pos.latitude, pos.longitude);
-    if (!_trackingActivo) {
-      setState(() => _miUbicacionActual = miPos);
-    }
-
-    if (_dialogoAsistenciaAbierto) return;
-
-    final cercanos = _asistenciaService
-        .detectarBusesCercanos(miPos, _busesActivosFirebase)
-        .where((c) => c.viajeId != _viajeIdActivo)
-        .toList();
-
-    final candidatos = <BusCercano>[];
-    for (final c in cercanos) {
-      if (await _asistenciaService.puedeRegistrar(c.viajeId)) {
-        candidatos.add(c);
-      }
-    }
-
-    if (!mounted || candidatos.isEmpty) return;
-
-    if (candidatos.length == 1) {
-      _registrarAsistencia(candidatos.first);
-    } else {
-      _mostrarSelectorBusCercano(candidatos);
-    }
-  }
-
-  Future<void> _registrarAsistencia(BusCercano candidato) async {
-    await _asistenciaService.marcarRegistrado(candidato.viajeId);
-
-    try {
-      final registrada = await AsistenciaPasajeroService.registrarPorProximidad(
-        viajeId: candidato.viajeId,
-      );
-
-      if (!mounted) return;
-
-      if (registrada) {
-        await NotificacionesService.mostrarLocal(
-          titulo: 'Asistencia registrada',
-          cuerpo: 'Subiste al bus ${candidato.bus.placa}',
-        );
-        await _incrementarPasajerosFirestore(candidato.viajeId);
-      }
-    } catch (e) {
-      debugPrint('Error registrando asistencia: $e');
-    }
-  }
-
-  Future<void> _incrementarPasajerosFirestore(String viajeId) async {
-    try {
-      await FirebaseFirestore.instance
-          .collection('buses_activos')
-          .doc(viajeId)
-          .update({'pasajeros': FieldValue.increment(1)});
-    } catch (e) {
-      debugPrint('Error incrementando pasajeros en Firestore: $e');
-    }
-  }
-
-  Future<void> _mostrarSelectorBusCercano(List<BusCercano> candidatos) async {
-    _dialogoAsistenciaAbierto = true;
-
-    final seleccionado = await showDialog<BusCercano>(
+  Future<BusCercano?> _mostrarSelectorBusCercano(
+    List<BusCercano> candidatos,
+  ) {
+    return showDialog<BusCercano>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
@@ -294,16 +292,6 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
         ],
       ),
     );
-
-    _dialogoAsistenciaAbierto = false;
-
-    if (seleccionado != null) {
-      _registrarAsistencia(seleccionado);
-    } else {
-      for (final c in candidatos) {
-        await _asistenciaService.marcarRegistrado(c.viajeId);
-      }
-    }
   }
 
   Future<LatLng?> _obtenerPosicionGPS() async {
@@ -314,44 +302,54 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
           timeLimit: Duration(seconds: 12),
         ),
       );
-      return LatLng(position.latitude, position.longitude);
-    } catch (e) {
-      try {
-        final lastPosition = await Geolocator.getLastKnownPosition();
-        if (lastPosition != null) {
-          return LatLng(lastPosition.latitude, lastPosition.longitude);
-        }
-      } catch (_) {}
-      if (_miUbicacion != null) return _miUbicacion;
-      return null;
+      if (!position.isMocked) {
+        return LatLng(position.latitude, position.longitude);
+      }
+    } catch (_) {}
+
+    try {
+      final lastPosition = await Geolocator.getLastKnownPosition();
+      if (lastPosition != null && !lastPosition.isMocked) {
+        return LatLng(lastPosition.latitude, lastPosition.longitude);
+      }
+    } catch (_) {}
+
+    return _miUbicacion;
+  }
+
+  void _moverMapaSeguro(LatLng destino, double zoom) {
+    if (!mounted || !_mapaListo || !_mapReady) return;
+    _mapController.move(destino, zoom);
+  }
+
+  void _ajustarCamaraARuta(List<LatLng> puntos) {
+    if (!mounted || !_mapReady || puntos.isEmpty) return;
+    final bounds = LatLngBounds.fromPoints(puntos);
+    if (bounds.northEast != bounds.southWest) {
+      _mapController.fitCamera(
+        CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(60.0)),
+      );
+    } else {
+      _moverMapaSeguro(puntos.first, 16.0);
     }
   }
 
   Future<void> _obtenerUbicacionInicialUsuario() async {
     try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) return;
-
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) return;
-      }
-
-      if (permission == LocationPermission.deniedForever) return;
+      final ok = await _trackingService.solicitarPermisos();
+      if (!ok) return;
 
       final posLatLng = await _obtenerPosicionGPS();
-
       if (posLatLng != null && mounted) {
-        setState(() {
-          _miUbicacion = posLatLng;
-          _centroInicial = posLatLng;
-        });
-        _actualizarMiBusEstado(posicion: posLatLng, activo: false);
-        _mapController.move(posLatLng, 15.0);
+        _miUbicacion = posLatLng;
+        _centroInicial = posLatLng;
+        if (!_routeController.trackingActivo) {
+          _miUbicacionNotifier.value = posLatLng;
+          _moverMapaSeguro(posLatLng, 15.0);
+        }
       }
     } catch (e) {
-      debugPrint("No se pudo obtener la ubicación GPS inicial: $e");
+      debugPrint('No se pudo obtener la ubicación GPS inicial: $e');
     }
   }
 
@@ -416,84 +414,71 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     );
   }
 
-  void _actualizarElementosVisualesDelMapa() {
+  void _actualizarConteoBuses() {
+    _busesActivosCountNotifier.value =
+        _busesActivosFirebase.length +
+        (_routeController.trackingActivo ? 1 : 0);
+  }
+
+  void _actualizarMarcadoresMapa() {
     if (!mounted) return;
     final nuevosMarkers = <Marker>[];
+    final puntosEnRuta = <LatLng>{};
+    final paradasRuta = _routeController.paradasRuta;
 
-    for (int i = 0; i < _paradasRuta.length; i++) {
-      final parada = _paradasRuta[i];
-      final lat = double.tryParse(
-        parada['lat']?.toString() ?? parada['latitud']?.toString() ?? '',
-      );
-      final lng = double.tryParse(
-        parada['lng']?.toString() ?? parada['longitud']?.toString() ?? '',
-      );
+    for (int i = 0; i < paradasRuta.length; i++) {
+      final parada = paradasRuta[i];
+      puntosEnRuta.add(parada.punto);
 
-      if (lat != null && lng != null) {
-        final nombreParada = parada['nombre'] ?? 'Parada ${i + 1}';
-
-        nuevosMarkers.add(
-          Marker(
-            point: LatLng(lat, lng),
-            width: 32,
-            height: 32,
-            child: GestureDetector(
-              onTap: () => _mostrarInfoParada(i + 1, nombreParada),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.blue.shade900,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2.5),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black26,
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: Text(
-                    '${i + 1}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
+      nuevosMarkers.add(
+        Marker(
+          key: ValueKey('ruta_parada_$i'),
+          point: parada.punto,
+          width: 32,
+          height: 32,
+          child: GestureDetector(
+            onTap: () => _mostrarInfoParada(i + 1, parada.nombre),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.blue.shade900,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2.5),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Colors.black26,
+                    blurRadius: 4,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Center(
+                child: Text(
+                  '${i + 1}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
                   ),
                 ),
               ),
             ),
           ),
-        );
-      }
+        ),
+      );
     }
 
-    for (final parada in _todasParadas) {
-      final lat = double.tryParse(parada['lat']?.toString() ?? '');
-      final lng = double.tryParse(parada['lng']?.toString() ?? '');
-      if (lat == null || lng == null) continue;
-
-      final yaEstaEnRutaActiva = _paradasRuta.any((p) {
-        final pLat = double.tryParse(
-          p['lat']?.toString() ?? p['latitud']?.toString() ?? '',
-        );
-        final pLng = double.tryParse(
-          p['lng']?.toString() ?? p['longitud']?.toString() ?? '',
-        );
-        return pLat == lat && pLng == lng;
-      });
-      if (yaEstaEnRutaActiva) continue;
-
-      final nombreParada = parada['nombre']?.toString() ?? 'Parada';
+    for (int i = 0; i < _todasParadas.length; i++) {
+      final parada = _todasParadas[i];
+      if (puntosEnRuta.contains(parada.punto)) continue;
 
       nuevosMarkers.add(
         Marker(
-          point: LatLng(lat, lng),
+          key: ValueKey('parada_$i'),
+          point: parada.punto,
           width: 26,
           height: 26,
           child: GestureDetector(
-            onTap: () => _mostrarInfoParadaGenerica(nombreParada),
+            onTap: () => _mostrarInfoParadaGenerica(parada.nombre),
             child: Container(
               decoration: BoxDecoration(
                 color: Colors.blue.shade700,
@@ -519,69 +504,50 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     }
 
     _busesActivosFirebase.forEach((id, bus) {
-      if (id == _viajeIdActivo) return;
+      if (id == _routeController.viajeIdActivo) return;
 
       nuevosMarkers.add(
         Marker(
+          key: ValueKey('bus_$id'),
           point: bus.posicion,
           width: 70,
           height: 60,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.blue.shade800,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  bus.placa,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 8,
-                    fontWeight: FontWeight.bold,
+          child: GestureDetector(
+            onTap: () => _busSeleccionadoNotifier.value = bus,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade800,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    bus.placa,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 8,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
-              ),
-              BusMarkerIcon(
-                heading: bus.heading,
-                size: 32,
-                activo: bus.enMovimiento,
-              ),
-            ],
+                BusMarkerIcon(
+                  heading: bus.heading,
+                  size: 32,
+                  activo: bus.enMovimiento,
+                ),
+              ],
+            ),
           ),
         ),
       );
     });
 
-    final nuevasPolylines = <Polyline>[];
-    if (_trackingActivo && _rutaCalles.isNotEmpty) {
-      final total = _rutaCalles.length;
-
-      nuevasPolylines.add(
-        Polyline(
-          points: _rutaCalles,
-          strokeWidth: 5.0,
-          color: _red.withValues(alpha: 0.35),
-        ),
-      );
-
-      if (_indicePuntoActual > 0) {
-        nuevasPolylines.add(
-          Polyline(
-            points: _rutaCalles.sublist(0, _indicePuntoActual.clamp(1, total)),
-            strokeWidth: 5.0,
-            color: _red,
-          ),
-        );
-      }
-    }
-
-    setState(() {
-      _markers = nuevosMarkers;
-      _polylines = nuevasPolylines;
-    });
+    _markersNotifier.value = nuevosMarkers;
   }
 
   void _actualizarMiBusEstado({
@@ -623,34 +589,59 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
       return;
     }
 
-    setState(() => _cargandoRuta = true);
+    _cargandoRutaNotifier.value = true;
 
     try {
-      final responseActive = await ApiService.get('/mi-viaje-activo');
-
-      Map<String, dynamic>? viajeData;
-      if (responseActive['data'] != null) {
-        viajeData = responseActive['data'];
-      }
-
-      if (viajeData == null) {
-        if (!mounted) return;
-        setState(() => _cargandoRuta = false);
+      final origen = await _obtenerPosicionGPS();
+      if (!mounted) return;
+      if (origen == null) {
+        _cargandoRutaNotifier.value = false;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('No tienes ningún viaje asignado o programado.'),
+            content: Text('No se pudo determinar tu posición GPS actual.'),
           ),
         );
         return;
       }
 
-      await _procesarEIniciarRuta(viajeData, esRestauracion: false);
+      final responseActive = await ApiService.get('/mi-viaje-activo');
+      if (!mounted) return;
+
+      Map<String, dynamic>? viajeData;
+      if (responseActive['data'] != null &&
+          responseActive['data'] is Map<String, dynamic>) {
+        viajeData = responseActive['data'] as Map<String, dynamic>;
+      }
+
+      if (viajeData == null) {
+        _cargandoRutaNotifier.value = false;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              responseActive['message']?.toString() ??
+                  'No tienes ningún viaje asignado o programado.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      await _procesarEIniciarRuta(
+        viajeData,
+        esRestauracion: false,
+        origenPrevia: origen,
+      );
     } catch (e) {
+      debugPrint('Error al iniciar viaje: $e');
       if (mounted) {
-        setState(() => _cargandoRuta = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error al iniciar viaje: $e')));
+        _cargandoRutaNotifier.value = false;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo iniciar el viaje. Verifica tu conexión e intenta nuevamente.',
+            ),
+          ),
+        );
       }
     }
   }
@@ -658,32 +649,36 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
   Future<void> _procesarEIniciarRuta(
     Map<String, dynamic> viajeData, {
     required bool esRestauracion,
+    LatLng? origenPrevia,
   }) async {
     final String viajeId = viajeData['id'].toString();
-    final String placa = viajeData['vehiculo']?['placa'] ?? 'S/N';
-    final String rutaNombre = viajeData['bus_ruta']?['nombre'] ?? 'Sin Ruta';
-    final String estadoActual = viajeData['estado'] ?? 'programado';
+    final String placa = viajeData['vehiculo']?['placa']?.toString() ?? 'S/N';
+    final String rutaNombre =
+        viajeData['bus_ruta']?['nombre']?.toString() ?? 'Sin Ruta';
+    final String sede = viajeData['vehiculo']?['sede']?.toString() ?? 'UPTP';
+    final String estadoActual =
+        viajeData['estado']?.toString() ?? 'programado';
 
-    final List<dynamic> paradasRaw = viajeData['bus_ruta']?['paradas'] ?? [];
-    final List<Map<String, dynamic>> paradasCargadas = [];
+    final List<dynamic> paradasRaw =
+        viajeData['bus_ruta']?['paradas'] as List<dynamic>? ?? [];
+    final List<ParadaMapa> paradasCargadas = [];
     final dynamic kmInicioRaw =
         viajeData['km_inicio'] ?? viajeData['vehiculo']?['km_actual'] ?? 0;
-    _kmInicio = num.tryParse(kmInicioRaw.toString()) ?? 0;
+    final num kmInicio = num.tryParse(kmInicioRaw.toString()) ?? 0;
 
-    for (var p in paradasRaw) {
-      if (p is Map<String, dynamic>) {
-        paradasCargadas.add(p);
-      }
-    }
-    if (estadoActual == 'programado' && !esRestauracion) {
-      await ApiService.post('/viajes/$viajeId/iniciar', {});
+    for (int i = 0; i < paradasRaw.length; i++) {
+      final p = ParadaMapa.tryParse(
+        paradasRaw[i],
+        fallbackNombre: 'Parada ${i + 1}',
+      );
+      if (p != null) paradasCargadas.add(p);
     }
 
-    final origen = await _obtenerPosicionGPS();
+    final origen = origenPrevia ?? await _obtenerPosicionGPS();
     if (!mounted) return;
 
     if (origen == null) {
-      setState(() => _cargandoRuta = false);
+      _cargandoRutaNotifier.value = false;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No se pudo determinar tu posición GPS actual.'),
@@ -692,37 +687,51 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
       return;
     }
 
-    final List<LatLng> secuenciaRuta = [origen];
-    for (var p in paradasCargadas) {
-      final lat = double.tryParse(
-        p['lat']?.toString() ?? p['latitud']?.toString() ?? '',
-      );
-      final lng = double.tryParse(
-        p['lng']?.toString() ?? p['longitud']?.toString() ?? '',
-      );
-      if (lat != null && lng != null) {
-        secuenciaRuta.add(LatLng(lat, lng));
+    if (estadoActual == 'programado' && !esRestauracion) {
+      final startRes = await ApiService.post('/viajes/$viajeId/iniciar', {});
+      if (!mounted) return;
+      if (startRes['success'] != true) {
+        _cargandoRutaNotifier.value = false;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              startRes['message']?.toString() ??
+                  'No se pudo iniciar el viaje en el servidor.',
+            ),
+            backgroundColor: _red,
+          ),
+        );
+        return;
       }
     }
 
-    LatLng destinoFinal = origen;
-    if (secuenciaRuta.length > 1) {
-      destinoFinal = secuenciaRuta.last;
-    }
+    final int paradaInicial = esRestauracion
+        ? _routeController.estimarParadaObjetivoInicial(origen, paradasCargadas)
+        : 0;
+
+    final secuenciaRuta = _routeController.construirSecuenciaRuta(
+      origen,
+      paradasCargadas,
+      paradaInicial,
+    );
 
     final puntos = await obtenerRutaCalles(secuenciaRuta);
     if (!mounted) return;
 
-    _viajeIdActivo = viajeId;
-    _paradasRuta = paradasCargadas;
-    _destinoFinalReal = destinoFinal;
-    _rutaCalles = puntos;
-    _trackingActivo = true;
     _miUbicacion = origen;
-    _indicePuntoActual = 0;
-    _indiceParadaObjetivo = 0;
-    _cargandoRuta = false;
-    _miUbicacionActual = null;
+    _cargandoRutaNotifier.value = false;
+    _miUbicacionNotifier.value = null;
+    _seguirBusNotifier.value = true;
+
+    _attendanceController.pausar();
+
+    _routeController.iniciarSesion(
+      viajeId: viajeId,
+      kmInicio: kmInicio,
+      paradas: paradasCargadas,
+      rutaCalles: puntos,
+      paradaInicial: paradaInicial,
+    );
 
     _actualizarMiBusEstado(
       posicion: origen,
@@ -731,28 +740,18 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
       placa: placa,
     );
     _iniciarWatchdogSenal();
-
-    _actualizarElementosVisualesDelMapa();
-
-    if (puntos.isNotEmpty) {
-      final bounds = LatLngBounds.fromPoints(puntos);
-      if (bounds.northEast != bounds.southWest) {
-        _mapController.fitCamera(
-          CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(60.0)),
-        );
-      } else {
-        _mapController.move(puntos.first, 16.0);
-      }
-    }
+    _actualizarMarcadoresMapa();
+    _ajustarCamaraARuta(puntos);
 
     _trackingService.iniciarTracking(
       viajeId: viajeId,
       placa: placa,
       rutaNombre: rutaNombre,
-      sede: 'UPTP',
+      sede: sede,
+      posicionInicial: origen,
       onCanceladoExternamente: () {
-        if (!mounted || !_trackingActivo) return;
-        _cancelarRuta();
+        if (!mounted || !_routeController.trackingActivo) return;
+        _cancelarRuta(eliminarFirestore: false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -762,37 +761,7 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
           ),
         );
       },
-      onPositionChanged: (pos) {
-        if (!mounted) return;
-        final nuevaPos = LatLng(pos.latitude, pos.longitude);
-
-        double? nuevoRumbo;
-        if (pos.headingAccuracy >= 0 && pos.headingAccuracy <= 60) {
-          nuevoRumbo = pos.heading;
-        } else if (pos.speed >= _velocidadMinimaParaRotar &&
-            _miUbicacion != null) {
-          nuevoRumbo = calcularBearing(_miUbicacion!, nuevaPos);
-        }
-
-        _miUbicacion = nuevaPos;
-        _indicePuntoActual = _puntoMasCercano(nuevaPos);
-
-        _actualizarMiBusEstado(
-          posicion: nuevaPos,
-          rumbo: nuevoRumbo,
-          senalPerdida: false,
-        );
-
-        _actualizarElementosVisualesDelMapa();
-        _mapController.move(nuevaPos, _mapController.camera.zoom);
-
-        _actualizarProgresoPorParadas(nuevaPos);
-
-        if (_indiceParadaObjetivo >= _paradasRuta.length &&
-            !_dialogoFinalizarAbierto) {
-          _finalizarRutaAutomatico();
-        }
-      },
+      onPositionChanged: _onDriverPositionChanged,
     );
 
     if (esRestauracion && mounted) {
@@ -805,27 +774,56 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     }
   }
 
-  double _calcularDistanciaTotalKm() {
-    double totalMetros = 0;
-    for (int i = 0; i < _rutaCalles.length - 1; i++) {
-      totalMetros += Geolocator.distanceBetween(
-        _rutaCalles[i].latitude,
-        _rutaCalles[i].longitude,
-        _rutaCalles[i + 1].latitude,
-        _rutaCalles[i + 1].longitude,
+  void _onDriverPositionChanged(Position pos) {
+    if (!mounted) return;
+    final nuevaPos = LatLng(pos.latitude, pos.longitude);
+
+    double? nuevoRumbo;
+    if (pos.headingAccuracy >= 0 && pos.headingAccuracy <= 60) {
+      nuevoRumbo = pos.heading;
+    } else if (pos.speed >= _velocidadMinimaParaRotar && _miUbicacion != null) {
+      nuevoRumbo = calcularBearing(_miUbicacion!, nuevaPos);
+    }
+
+    _miUbicacion = nuevaPos;
+    final resultado = _routeController.actualizarPosicion(
+      nuevaPos,
+      accuracy: pos.accuracy,
+    );
+
+    _actualizarMiBusEstado(
+      posicion: nuevaPos,
+      rumbo: nuevoRumbo,
+      senalPerdida: false,
+    );
+
+    if (_seguirBusNotifier.value) {
+      _moverMapaSeguro(nuevaPos, _mapController.camera.zoom);
+    }
+
+    if (resultado.debeRecalcular) {
+      unawaited(
+        _routeController.recalcularSiDesviado(
+          nuevaPos,
+          distanciaMinima: resultado.distanciaMinima,
+          accuracy: pos.accuracy,
+        ),
       );
     }
-    return totalMetros / 1000;
+
+    if (_routeController.rutaCompletada && !_dialogoFinalizarAbierto) {
+      _finalizarRutaAutomatico();
+    }
   }
 
   Future<void> _finalizarRutaAutomatico() async {
-    if (_viajeIdActivo == null || _dialogoFinalizarAbierto) return;
+    final viajeId = _routeController.viajeIdActivo;
+    if (viajeId == null || _dialogoFinalizarAbierto) return;
 
     _dialogoFinalizarAbierto = true;
 
-    final viajeId = _viajeIdActivo!;
-    final distanciaKm = _calcularDistanciaTotalKm();
-    final kmFin = _kmInicio + distanciaKm;
+    final distanciaKm = _routeController.calcularDistanciaTotalKm();
+    final kmFin = _routeController.kmInicio + distanciaKm;
 
     try {
       await SyncService.instance.enqueue(
@@ -847,16 +845,12 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
 
   void _llegarAlDestino() {
     if (!mounted) return;
-    _trackingActivo = false;
-    _rutaCalles = [];
-    _paradasRuta = [];
-    _indicePuntoActual = 0;
-    _indiceParadaObjetivo = 0;
-    _viajeIdActivo = null;
     _watchdogSenal?.cancel();
-    _actualizarMiBusEstado(activo: false, senalPerdida: false);
-
-    _actualizarElementosVisualesDelMapa();
+    _routeController.reset();
+    _attendanceController.reanudar();
+    _miBusNotifier.value = const MiBusEstado();
+    _miUbicacionNotifier.value = _miUbicacion;
+    _actualizarMarcadoresMapa();
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -874,281 +868,34 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     );
   }
 
-  void _cancelarRuta() {
-    _trackingService.detenerTracking(_viajeIdActivo);
-    _trackingActivo = false;
-    _indicePuntoActual = 0;
-    _indiceParadaObjetivo = 0;
-    _rutaCalles = [];
-    _paradasRuta = [];
-    _viajeIdActivo = null;
+  void _cancelarRuta({bool eliminarFirestore = true}) {
+    final viajeId = _routeController.viajeIdActivo;
     _watchdogSenal?.cancel();
-    _actualizarMiBusEstado(activo: false, senalPerdida: false);
-    _actualizarElementosVisualesDelMapa();
+    _routeController.reset();
+    if (eliminarFirestore) {
+      _trackingService.detenerTracking(viajeId);
+    } else {
+      _trackingService.detenerSoloLocal();
+    }
+    _attendanceController.reanudar();
+    _miBusNotifier.value = const MiBusEstado();
+    _miUbicacionNotifier.value = _miUbicacion;
+    _actualizarMarcadoresMapa();
   }
 
-  void _mostrarDialogoCancelar() {
-    if (_viajeIdActivo == null) return;
+  Future<void> _mostrarDialogoCancelar() async {
+    final viajeId = _routeController.viajeIdActivo;
+    if (viajeId == null) return;
 
-    final controller = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    bool cargando = false;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final isDark = Theme.of(context).brightness == Brightness.dark;
-
-            return AlertDialog(
-              backgroundColor: isDark ? const Color(0xFF1F2937) : Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(
-                  color: isDark
-                      ? const Color(0xFF374151)
-                      : const Color(0xFFF3F4F6),
-                ),
-              ),
-              titlePadding: const EdgeInsets.all(16),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-              actionsPadding: const EdgeInsets.all(16),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF991B1B).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.block,
-                      color: Color(0xFF991B1B),
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'Cancelar Viaje',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : const Color(0xFF111827),
-                    ),
-                  ),
-                ],
-              ),
-              content: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Por favor, especifique el motivo por el cual se cancela este viaje. Esta información quedará registrada en el sistema.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? Colors.grey[400] : Colors.grey[600],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      'MOTIVO DE LA CANCELACIÓN *',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w900,
-                        color: isDark ? Colors.grey[400] : Colors.grey[500],
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextFormField(
-                      controller: controller,
-                      maxLines: 3,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: isDark ? Colors.white : Colors.black,
-                      ),
-                      validator: (val) {
-                        if (val == null || val.trim().length < 5) {
-                          return 'Debe ingresar al menos 5 caracteres.';
-                        }
-                        return null;
-                      },
-                      decoration: InputDecoration(
-                        hintText: 'Escriba aquí la razón detallada...',
-                        hintStyle: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey,
-                        ),
-                        filled: true,
-                        fillColor: isDark
-                            ? const Color(0xFF111827)
-                            : const Color(0xFFF9FAFB),
-                        contentPadding: const EdgeInsets.all(12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(
-                            color: isDark
-                                ? const Color(0xFF374151)
-                                : const Color(0xFFE5E7EB),
-                          ),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(
-                            color: isDark
-                                ? const Color(0xFF374151)
-                                : const Color(0xFFE5E7EB),
-                          ),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(
-                            color: Color(0xFF991B1B),
-                            width: 1.5,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          side: BorderSide(
-                            color: isDark
-                                ? const Color(0xFF374151)
-                                : const Color(0xFFE5E7EB),
-                          ),
-                        ),
-                        onPressed: cargando
-                            ? null
-                            : () => Navigator.pop(dialogContext),
-                        child: Text(
-                          'Cancelar',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? Colors.white : Colors.black87,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF991B1B),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: cargando
-                            ? null
-                            : () async {
-                                if (!formKey.currentState!.validate()) return;
-
-                                final scaffoldMessenger =
-                                    ScaffoldMessenger.maybeOf(context);
-                                final dialogNavigator = Navigator.of(
-                                  dialogContext,
-                                );
-
-                                setModalState(() => cargando = true);
-
-                                final response = await ApiService.post(
-                                  '/viajes/$_viajeIdActivo/cancelar',
-                                  {
-                                    'motivo_cancelacion': controller.text
-                                        .trim(),
-                                  },
-                                );
-
-                                setModalState(() => cargando = false);
-
-                                if (!mounted) return;
-
-                                if (dialogNavigator.canPop()) {
-                                  dialogNavigator.pop();
-                                }
-
-                                if (response['success'] == true) {
-                                  _cancelarRuta();
-                                  scaffoldMessenger?.showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'El viaje ha sido cancelado exitosamente.',
-                                      ),
-                                      backgroundColor: Color(0xFF991B1B),
-                                    ),
-                                  );
-                                } else {
-                                  scaffoldMessenger?.showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        response['message'] ??
-                                            'No se pudo cancelar el viaje.',
-                                      ),
-                                      backgroundColor: Colors.black87,
-                                    ),
-                                  );
-                                }
-                              },
-                        child: cargando
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.check,
-                                    size: 14,
-                                    color: Colors.white,
-                                  ),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Confirmar',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
+    final cancelado = await CancelTripDialog.show(context, viajeId: viajeId);
+    if (cancelado && mounted) {
+      _cancelarRuta();
+    }
   }
 
   Future<void> _cerrarSesionSegura() async {
-    if (_trackingActivo && _viajeIdActivo != null) {
+    final viajeId = _routeController.viajeIdActivo;
+    if (_routeController.trackingActivo && viajeId != null) {
       final confirmar = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -1174,7 +921,9 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
       );
 
       if (confirmar != true) return;
-      await _trackingService.detenerTracking(_viajeIdActivo);
+      _routeController.reset();
+      _miBusNotifier.value = const MiBusEstado();
+      await _trackingService.detenerTracking(viajeId);
     }
 
     await ApiService.logout();
@@ -1187,58 +936,6 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
         ),
       );
     }
-  }
-
-  void _actualizarProgresoPorParadas(LatLng posicionActual) {
-    if (_indiceParadaObjetivo >= _paradasRuta.length) return;
-
-    final parada = _paradasRuta[_indiceParadaObjetivo];
-    final lat = double.tryParse(
-      parada['lat']?.toString() ?? parada['latitud']?.toString() ?? '',
-    );
-    final lng = double.tryParse(
-      parada['lng']?.toString() ?? parada['longitud']?.toString() ?? '',
-    );
-    if (lat == null || lng == null) {
-      _indiceParadaObjetivo++;
-      return;
-    }
-
-    final distancia = Geolocator.distanceBetween(
-      posicionActual.latitude,
-      posicionActual.longitude,
-      lat,
-      lng,
-    );
-
-    if (distancia <= _radioCheckpoint) {
-      _indiceParadaObjetivo++;
-    }
-  }
-
-  int _puntoMasCercano(LatLng pos) {
-    if (_rutaCalles.isEmpty) return 0;
-    const ventanaBusqueda = 40;
-    final limite = (_indicePuntoActual + ventanaBusqueda).clamp(
-      0,
-      _rutaCalles.length - 1,
-    );
-
-    int mejor = _indicePuntoActual;
-    double menorDist = double.infinity;
-    for (int i = _indicePuntoActual; i <= limite; i++) {
-      final d = Geolocator.distanceBetween(
-        pos.latitude,
-        pos.longitude,
-        _rutaCalles[i].latitude,
-        _rutaCalles[i].longitude,
-      );
-      if (d < menorDist) {
-        menorDist = d;
-        mejor = i;
-      }
-    }
-    return mejor;
   }
 
   bool get _esGestion => widget.roles.any((r) {
@@ -1329,28 +1026,12 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
         MaterialPageRoute(
           builder: (_) => BusAsistenciaScreen(
             themeProvider: widget.themeProvider,
-            viajeIdActivo: _viajeIdActivo,
+            viajeIdActivo: _routeController.viajeIdActivo,
           ),
         ),
       );
       return;
     }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${item.label}: próximamente'),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: _red,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
-  }
-
-  Widget _buildPage(int index) {
-    if (index == 0) return _buildMapPage();
-    return Center(
-      child: Text(_navItems[index].label, style: const TextStyle(fontSize: 18)),
-    );
   }
 
   Widget _buildMapPage() {
@@ -1372,6 +1053,8 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    const darkUrl =
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?key=$cartoApiKey';
 
     return Stack(
       children: [
@@ -1382,6 +1065,20 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
             initialZoom: 15.0,
             minZoom: 4.0,
             maxZoom: 18.0,
+            onMapReady: () {
+              _mapReady = true;
+              if (_routeController.trackingActivo &&
+                  _routeController.rutaCalles.isNotEmpty) {
+                _ajustarCamaraARuta(_routeController.rutaCalles);
+              } else if (_miUbicacion != null) {
+                _moverMapaSeguro(_miUbicacion!, 15.0);
+              }
+            },
+            onPositionChanged: (camera, hasGesture) {
+              if (hasGesture && _seguirBusNotifier.value) {
+                _seguirBusNotifier.value = false;
+              }
+            },
             cameraConstraint: CameraConstraint.contain(
               bounds: LatLngBounds(
                 const LatLng(-89.9, -180.0),
@@ -1392,108 +1089,210 @@ class _MoviMapState extends State<MoviMap> with WidgetsBindingObserver {
           children: [
             TileLayer(
               urlTemplate: isDark
-                  ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?key=$cartoApiKey'
+                  ? darkUrl
                   : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               subdomains: isDark ? const ['a', 'b', 'c', 'd'] : const [],
               userAgentPackageName: 'com.uptp.moove',
+              panBuffer: 0,
+              keepBuffer: 1,
               evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
             ),
-            if (_polylines.isNotEmpty) PolylineLayer(polylines: _polylines),
-            MarkerLayer(markers: _markers),
+            ValueListenableBuilder<List<Polyline>>(
+              valueListenable: _polylinesNotifier,
+              builder: (context, polylines, _) {
+                if (polylines.isEmpty) return const SizedBox.shrink();
+                return PolylineLayer(polylines: polylines);
+              },
+            ),
+            ValueListenableBuilder<List<Marker>>(
+              valueListenable: _markersNotifier,
+              builder: (context, markers, _) {
+                return MarkerLayer(markers: markers);
+              },
+            ),
             MiBusMarkerLayer(
               notifier: _miBusNotifier,
               colorActivo: Colors.green.shade800,
               colorInactivo: _red,
             ),
-            if (_miUbicacionActual != null)
-              MarkerLayer(
-                markers: [
-                  Marker(
-                    point: _miUbicacionActual!,
-                    width: 22,
-                    height: 22,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.blue.shade600,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 3),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.blue.withValues(alpha: 0.4),
-                            blurRadius: 8,
-                            spreadRadius: 2,
-                          ),
+            ValueListenableBuilder<LatLng?>(
+              valueListenable: _miUbicacionNotifier,
+              builder: (context, miUbicacionActual, _) {
+                if (miUbicacionActual == null) return const SizedBox.shrink();
+                return MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: miUbicacionActual,
+                      width: 22,
+                      height: 22,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.blue.shade600,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 3),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.blue.withValues(alpha: 0.4),
+                              blurRadius: 8,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: _cargandoRutaNotifier,
+          builder: (context, cargandoRuta, _) {
+            if (cargandoRuta) {
+              return Container(
+                color: Colors.black.withValues(alpha: 0.3),
+                child: const Center(
+                  child: Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 12),
+                          Text('Conectando viaje y calculando ruta...'),
                         ],
                       ),
                     ),
                   ),
-                ],
-              ),
-          ],
-        ),
-        if (_cargandoRuta)
-          Container(
-            color: Colors.black.withValues(alpha: 0.3),
-            child: const Center(
-              child: Card(
-                child: Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircularProgressIndicator(),
-                      SizedBox(height: 12),
-                      Text('Conectando viaje y calculando ruta...'),
-                    ],
-                  ),
                 ),
-              ),
-            ),
-          ),
-        if (!_cargandoRuta)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 16,
-            child: _trackingActivo
-                ? CancelarRutaButton(onTap: _mostrarDialogoCancelar)
-                : (_puedeIniciarRuta
-                      ? IniciarRutaPanel(onReal: _iniciarRuta)
-                      : const SizedBox.shrink()),
-          ),
+              );
+            }
+            return ValueListenableBuilder<bool>(
+              valueListenable: _trackingActivoNotifier,
+              builder: (context, trackingActivo, _) {
+                return Stack(
+                  children: [
+                    if (trackingActivo)
+                      Positioned(
+                        right: 16,
+                        bottom: 80,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _seguirBusNotifier,
+                          builder: (context, seguirBus, _) {
+                            if (seguirBus) return const SizedBox.shrink();
+                            return FloatingActionButton.small(
+                              heroTag: 'recenter_bus',
+                              backgroundColor: Colors.white,
+                              foregroundColor: _red,
+                              onPressed: () {
+                                _seguirBusNotifier.value = true;
+                                if (_miUbicacion != null) {
+                                  _moverMapaSeguro(
+                                    _miUbicacion!,
+                                    _mapController.camera.zoom,
+                                  );
+                                }
+                              },
+                              child: const Icon(Icons.my_location),
+                            );
+                          },
+                        ),
+                      ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ValueListenableBuilder<BusEnMapa?>(
+                            valueListenable: _busSeleccionadoNotifier,
+                            builder: (context, busSeleccionado, _) {
+                              if (busSeleccionado == null) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: BusInfoCard(
+                                  bus: busSeleccionado,
+                                  onClose: () =>
+                                      _busSeleccionadoNotifier.value = null,
+                                ),
+                              );
+                            },
+                          ),
+                          if (trackingActivo)
+                            CancelarRutaButton(onTap: _mostrarDialogoCancelar)
+                          else if (_puedeIniciarRuta)
+                            IniciarRutaPanel(onReal: _iniciarRuta),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      body: Stack(
-        children: [
-          _buildPage(_currentIndex),
-          if (_currentIndex == 0)
+    return ValueListenableBuilder<bool>(
+      valueListenable: _trackingActivoNotifier,
+      builder: (context, trackingActivo, child) {
+        return PopScope(
+          canPop: !trackingActivo,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (!didPop && _routeController.trackingActivo) {
+              try {
+                await _appLifecycleChannel.invokeMethod<void>(
+                  'moveToBackground',
+                );
+              } on PlatformException catch (e) {
+                debugPrint('moveToBackground falló: $e');
+              } on MissingPluginException {
+                // Ignorar en plataformas sin canal nativo.
+              }
+            }
+          },
+          child: child!,
+        );
+      },
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        body: Stack(
+          children: [
+            _buildMapPage(),
             Positioned(
               top: MediaQuery.of(context).padding.top + 12,
               left: 16,
               right: 16,
-              child: TopOverlay(
-                usuario: widget.usuario,
-                esAdmin: _esGestion,
-                busesActivos:
-                    _busesActivosFirebase.length + (_trackingActivo ? 1 : 0),
+              child: ValueListenableBuilder<int>(
+                valueListenable: _busesActivosCountNotifier,
+                builder: (context, busesActivos, _) {
+                  return TopOverlay(
+                    usuario: widget.usuario,
+                    busesActivos: busesActivos,
+                  );
+                },
               ),
             ),
-        ],
-      ),
-      bottomNavigationBar: AppBottomNav(
-        items: _navItems,
-        currentIndex: _currentIndex,
-        onTap: _onNavTap,
-        themeProvider: widget.themeProvider,
-        userName: widget.usuario['nombre'] as String?,
-        userRole: _rolNombre,
-        onLogout: _cerrarSesionSegura,
+          ],
+        ),
+        bottomNavigationBar: AppBottomNav(
+          items: _navItems,
+          currentIndex: _currentIndex,
+          onTap: _onNavTap,
+          themeProvider: widget.themeProvider,
+          userName: widget.usuario['nombre'] as String?,
+          userRole: _rolNombre,
+          onLogout: _cerrarSesionSegura,
+        ),
       ),
     );
   }

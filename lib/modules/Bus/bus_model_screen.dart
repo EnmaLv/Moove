@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../Bus/model/bus_brand_model.dart';
-import '../Bus/model/bus_model.dart';
-import '../Bus/service/bus_model_service.dart';
-import 'widgets/bus_model_stats_bar.dart';
+import 'model/bus_brand_model.dart';
+import 'model/bus_model.dart';
+import 'service/bus_brand_service.dart';
+import 'service/bus_model_service.dart';
+import 'utils/json_parse.dart';
+import 'widgets/common/bus_catalog_scaffold.dart';
+import 'widgets/common/bus_stats_bar.dart';
 import 'widgets/bus_model_card.dart';
 import 'widgets/bus_model_formsheet.dart';
 import 'widgets/bus_model_filter_chip.dart';
-import 'package:moove/services/catalog_signal.dart';
 
 class BusModeloScreen extends StatefulWidget {
   const BusModeloScreen({super.key});
@@ -23,6 +25,8 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
   List<BusModelo> _filtrados = [];
   List<BusMarca> _marcas = [];
   bool _cargando = true;
+  bool _mutando = false;
+  int _loadSeq = 0;
   String? _error;
   String? _filtroMarcaId;
   final _searchCtrl = TextEditingController();
@@ -32,34 +36,36 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
     super.initState();
     _cargar();
     _searchCtrl.addListener(_filtrar);
-    CatalogSignal.notifier.addListener(_onCatalogChanged);
+    BusMarcaService.changed.addListener(_onMarcasChanged);
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
-    CatalogSignal.notifier.removeListener(_onCatalogChanged);
+    BusMarcaService.changed.removeListener(_onMarcasChanged);
     super.dispose();
   }
 
-  void _onCatalogChanged() {
+  void _onMarcasChanged() {
     if (mounted) {
       _cargar();
     }
   }
 
-    Future<void> _cargar() async {
+  Future<void> _cargar() async {
     if (!mounted) return;
+    final seq = ++_loadSeq;
     setState(() {
       _cargando = true;
       _error = null;
     });
     try {
-      // ✅ SOLUCIÓN: Evitamos Future.wait para no perder los tipos en Flutter Web
-      final modelos = await BusModeloService.getAll();
-      final marcas = await BusModeloService.getMarcas();
+      final (modelos, marcas) = await (
+        BusModeloService.getAll(),
+        BusModeloService.getMarcas(),
+      ).wait;
 
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
 
       setState(() {
         _modelos = modelos;
@@ -68,17 +74,17 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
 
       _filtrar();
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
+      if (!mounted || seq != _loadSeq) return;
+      setState(() => _error = JsonParse.formatError(e));
     } finally {
-      // ignore: control_flow_in_finally
-      if (!mounted) return;
-      setState(() => _cargando = false);
+      if (mounted && seq == _loadSeq) {
+        setState(() => _cargando = false);
+      }
     }
   }
 
   void _filtrar() {
-    final q = _searchCtrl.text.toLowerCase();
+    final q = _searchCtrl.text.trim().toLowerCase();
     setState(() {
       _filtrados = _modelos.where((m) {
         final coincideTexto =
@@ -97,6 +103,7 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
   }
 
   Future<void> _crearOEditar({BusModelo? modelo}) async {
+    if (_mutando) return;
     if (_marcas.isEmpty) {
       _snack('Primero registra al menos una marca.');
       return;
@@ -113,15 +120,16 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
     final marcaId = result['marcaId'] as int;
     final nombre = result['nombre'] as String;
 
+    setState(() => _mutando = true);
     try {
       if (modelo == null) {
         final nuevo = await BusModeloService.create(marcaId, nombre);
         if (!mounted) return;
         setState(() {
           _modelos.add(nuevo);
-          _filtrar();
         });
-        CatalogSignal.notifyChange();
+        _filtrar();
+        BusModeloService.notifyChanged();
         _snack('Modelo "${nuevo.nombre}" creado.', success: true);
       } else {
         final actualizado = await BusModeloService.update(
@@ -133,33 +141,40 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
         setState(() {
           final i = _modelos.indexWhere((m) => m.id == modelo.id);
           if (i != -1) _modelos[i] = actualizado;
-          _filtrar();
         });
-        CatalogSignal.notifyChange();
+        _filtrar();
+        BusModeloService.notifyChanged();
         _snack('Modelo actualizado.', success: true);
       }
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
   Future<void> _toggle(BusModelo modelo) async {
+    if (_mutando) return;
+    setState(() => _mutando = true);
     try {
       await BusModeloService.toggle(modelo.id);
       if (!mounted) return;
       setState(() {
         final i = _modelos.indexWhere((m) => m.id == modelo.id);
         if (i != -1) _modelos[i] = modelo.copyWith(estado: !modelo.estado);
-        _filtrar();
       });
-      CatalogSignal.notifyChange();
+      _filtrar();
+      BusModeloService.notifyChanged();
       HapticFeedback.lightImpact();
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
   Future<void> _eliminar(BusModelo modelo) async {
+    if (_mutando) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -180,17 +195,20 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
     );
     if (confirm != true || !mounted) return;
 
+    setState(() => _mutando = true);
     try {
       await BusModeloService.delete(modelo.id);
       if (!mounted) return;
       setState(() {
         _modelos.removeWhere((m) => m.id == modelo.id);
-        _filtrar();
       });
-      CatalogSignal.notifyChange();
+      _filtrar();
+      BusModeloService.notifyChanged();
       _snack('Modelo eliminado.', success: true);
     } catch (e) {
-      _snack(e.toString());
+      _snack(JsonParse.formatError(e));
+    } finally {
+      if (mounted) setState(() => _mutando = false);
     }
   }
 
@@ -208,132 +226,76 @@ class _BusModeloScreenState extends State<BusModeloScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF121212) : const Color(0xFFF5F5F5);
+    final activos = _modelos.where((m) => m.estado).length;
+    final inactivos = _modelos.length - activos;
 
-    return Scaffold(
-      backgroundColor: bg,
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_bus_modelo',
-        onPressed: () => _crearOEditar(),
-        backgroundColor: _red,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text(
-          'Nuevo Modelo',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: _red,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              children: [
-                TextField(
-                  controller: _searchCtrl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Buscar modelo o marca...',
-                    hintStyle: const TextStyle(color: Colors.white60),
-                    prefixIcon: const Icon(Icons.search, color: Colors.white70),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.15),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+    return BusCatalogScaffold<BusModelo>(
+      searchController: _searchCtrl,
+      searchHint: 'Buscar modelo o marca...',
+      headerBottom: _marcas.isEmpty
+          ? null
+          : SizedBox(
+              height: 32,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  FiltroChip(
+                    label: 'Todas',
+                    activo: _filtroMarcaId == null,
+                    onTap: () => _setFiltroMarca(null),
                   ),
-                ),
-                const SizedBox(height: 10),
-                if (_marcas.isNotEmpty)
-                  SizedBox(
-                    height: 32,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        FiltroChip(
-                          label: 'Todas',
-                          activo: _filtroMarcaId == null,
-                          onTap: () => _setFiltroMarca(null),
-                        ),
-                        ..._marcas.map(
-                          (m) => FiltroChip(
-                            label: m.nombre,
-                            activo: _filtroMarcaId == m.id.toString(),
-                            onTap: () => _setFiltroMarca(m.id.toString()),
-                          ),
-                        ),
-                      ],
+                  ..._marcas.map(
+                    (m) => FiltroChip(
+                      label: m.nombre,
+                      activo: _filtroMarcaId == m.id.toString(),
+                      onTap: () => _setFiltroMarca(m.id.toString()),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
-
-          StatsBar(modelos: _modelos, marcas: _marcas),
-
-          Expanded(child: _buildBody(isDark)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBody(bool isDark) {
-    if (_cargando) return const Center(child: CircularProgressIndicator());
-
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey),
-            const SizedBox(height: 12),
-            Text(_error!, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            TextButton.icon(
-              onPressed: _cargar,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Reintentar'),
-            ),
-          ],
+      stats: [
+        BusStatItem(
+          label: 'Total',
+          value: _modelos.length,
+          color: const Color(0xFF1565C0),
         ),
-      );
-    }
-
-    if (_filtrados.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.car_repair_outlined, size: 48, color: Colors.grey[400]),
-            const SizedBox(height: 12),
-            Text(
-              _searchCtrl.text.isEmpty && _filtroMarcaId == null
-                  ? 'No hay modelos registrados.'
-                  : 'Sin resultados para la búsqueda.',
-              style: TextStyle(color: Colors.grey[500]),
-            ),
-          ],
+        BusStatItem(
+          label: 'Activos',
+          value: activos,
+          color: const Color(0xFF2E7D32),
         ),
-      );
-    }
-
-    return RefreshIndicator(
+        BusStatItem(
+          label: 'Inactivos',
+          value: inactivos,
+          color: const Color(0xFF757575),
+        ),
+        BusStatItem(
+          label: 'Marcas',
+          value: _marcas.length,
+          color: const Color(0xFF6A1B9A),
+        ),
+      ],
+      statsValueFontSize: 18,
+      statsLabelFontSize: 10,
+      isLoading: _cargando,
+      error: _error,
+      onRetry: _cargar,
       onRefresh: _cargar,
-      color: _red,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-        itemCount: _filtrados.length,
-        itemBuilder: (_, i) => ModeloCard(
-          modelo: _filtrados[i],
-          isDark: isDark,
-          onEdit: () => _crearOEditar(modelo: _filtrados[i]),
-          onToggle: () => _toggle(_filtrados[i]),
-          onDelete: () => _eliminar(_filtrados[i]),
-        ),
+      items: _filtrados,
+      emptyIcon: Icons.car_repair_outlined,
+      emptyMessage: _searchCtrl.text.trim().isEmpty && _filtroMarcaId == null
+          ? 'No hay modelos registrados.'
+          : 'Sin resultados para la búsqueda.',
+      fabHeroTag: 'fab_bus_modelo',
+      fabLabel: 'Nuevo Modelo',
+      onCreate: _mutando ? null : () => _crearOEditar(),
+      itemBuilder: (_, modelo, isDark) => ModeloCard(
+        modelo: modelo,
+        isDark: isDark,
+        onEdit: () => _crearOEditar(modelo: modelo),
+        onToggle: () => _toggle(modelo),
+        onDelete: () => _eliminar(modelo),
       ),
     );
   }

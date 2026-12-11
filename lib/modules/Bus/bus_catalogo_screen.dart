@@ -3,6 +3,7 @@ import '../../widgets/app_bar.dart';
 import 'bus_brand_screen.dart';
 import 'bus_model_screen.dart';
 import 'bus_fuel_type_screen.dart';
+import 'bus_vehicle_screen.dart';
 
 const _catalogoItems = [
   NavItem(
@@ -19,6 +20,11 @@ const _catalogoItems = [
     label: 'Combustible',
     icon: Icons.local_gas_station_outlined,
     activeIcon: Icons.local_gas_station,
+  ),
+  NavItem(
+    label: 'Vehículos',
+    icon: Icons.directions_bus_outlined,
+    activeIcon: Icons.directions_bus,
   ),
 ];
 
@@ -38,11 +44,13 @@ class _BusCatalogoScreenState extends State<BusCatalogoScreen> {
     'Marcas de Vehículo',
     'Modelos',
     'Tipo de Combustible',
+    'Vehículos',
   ];
   static const _subtitles = [
     'Catálogo · Marcas',
     'Catálogo · Modelos',
     'Catálogo · Combustible',
+    'Catálogo · Flota',
   ];
 
   @override
@@ -83,7 +91,12 @@ class _BusCatalogoScreenState extends State<BusCatalogoScreen> {
       ),
       body: IndexedStack(
         index: _currentIndex,
-        children: const [_TabMarcas(), _TabModelos(), _TabCombustible()],
+        children: const [
+          BusMarcaScreen(),
+          BusModeloScreen(),
+          BusFuelTypeScreen(),
+          BusVehicleScreen(),
+        ],
       ),
       bottomNavigationBar: AppBottomNav(
         items: _catalogoItems,
@@ -91,39 +104,6 @@ class _BusCatalogoScreenState extends State<BusCatalogoScreen> {
         onTap: (i) => setState(() => _currentIndex = i),
         themeProvider: widget.themeProvider,
       ),
-    );
-  }
-}
-
-class _TabMarcas extends StatelessWidget {
-  const _TabMarcas();
-  @override
-  Widget build(BuildContext context) {
-    return Navigator(
-      onGenerateRoute: (_) =>
-          MaterialPageRoute(builder: (_) => const BusMarcaScreen()),
-    );
-  }
-}
-
-class _TabModelos extends StatelessWidget {
-  const _TabModelos();
-  @override
-  Widget build(BuildContext context) {
-    return Navigator(
-      onGenerateRoute: (_) =>
-          MaterialPageRoute(builder: (_) => const BusModeloScreen()),
-    );
-  }
-}
-
-class _TabCombustible extends StatelessWidget {
-  const _TabCombustible();
-  @override
-  Widget build(BuildContext context) {
-    return Navigator(
-      onGenerateRoute: (_) =>
-          MaterialPageRoute(builder: (_) => const BusFuelTypeScreen()),
     );
   }
 }
