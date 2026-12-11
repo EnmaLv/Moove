@@ -48,5 +48,6 @@ app.*.map.json
 .env
 .env.*
 !.env.example
+.firebase/
 
 /lib/core/constants/api_routes.dart
